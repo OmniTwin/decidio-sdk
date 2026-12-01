@@ -254,7 +254,7 @@ def _read_env() -> dict:
 def _write_secret_file(path: str, body: str) -> None:
     """Write a secrets file OWNER-ONLY (0600). Best-effort: Windows ignores POSIX modes (ACLs are
     inherited from the directory) and a chmod failure must never lose the write.
-    TEMP + FSYNC + REPLACE (prodsec V033-02): a direct overwrite that fails half-way TRUNCATES the
+    TEMP + FSYNC + REPLACE: a direct overwrite that fails half-way TRUNCATES the
     previous file - and for `.env.quickstart` the previous file is the only place the orphaned-token ids
     of earlier replacements live. The replace publishes the whole new file or nothing."""
 

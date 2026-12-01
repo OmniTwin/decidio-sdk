@@ -1921,6 +1921,11 @@ function cmdDev(target: string, port: number): number {
 }
 
 const HOOK_HOLD_CAP_MS = 120_000;
+const HOOK_HOLD_DEFAULT_MS = 5_000;
+function hookHoldMs(raw: string | undefined): number {
+  const n = Number(raw ?? HOOK_HOLD_DEFAULT_MS);
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, HOOK_HOLD_CAP_MS) : HOOK_HOLD_DEFAULT_MS;
+}
 type HookSegment = { program: string; bin: string; args: string[]; raw: string };
 type HookAt = { cwd: string; projectDir: string; home: string; followed?: boolean };
 type HookRule = { category: string; summary: string; matches: (segs: HookSegment[], command: string, at: HookAt) => boolean };
@@ -3877,13 +3882,13 @@ async function cmdHookPrompt(): Promise<number> {
           : `The person typed "decidio pause". To pause Decidio's guard for this session, call the Decidio connector's guard_pause tool with session "${s}" - Claude Code asks the person to confirm it. ${GUARD_PAUSE_COLLECT} When it gives you its command, run it exactly (it stores the pause on this machine), then tell the user the guard is paused for this session and that typing "decidio start" turns it back on. If the Decidio connector isn't available, tell the user the guard stays on.` } }) + "\n");
       return 0;
     }
-    if (input.source == null && action === "pause") return relay(`Decidio: this Claude Code doesn't say who typed the prompt, so "decidio pause" isn't available here - ${not}.`);
     if (!session) return relay(`Decidio: this session has no id to pause the guard for - ${not}.`);
     const material = bindingMaterial(cfg);
     if (!material) return relay(`Decidio: this computer's credential can't key the pause - ${unchanged}. Run npx @decidio/sdk doctor to check it.`);
     assertSafeTransport(cfg.apiUrl, true);
     const r = await fetch(cfg.apiUrl.replace(/\/$/, "") + "/agent/guard", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${cfg.apiToken}` },
-      body: JSON.stringify({ session: guardSessionKey(material, session), action, ...(kinds ? { kinds } : {}), ...(action === "pause" ? { confirm: true } : {}) }), signal: AbortSignal.timeout(10_000) });
+      body: JSON.stringify({ session: guardSessionKey(material, session), action, ...(kinds ? { kinds } : {}), ...(action === "pause" ? { confirm: true } : {}),
+        ...(action === "pause" && input.source == null ? { promptSource: "unreported" } : {}) }), signal: AbortSignal.timeout(10_000) });
     const body: any = await r.json().catch(() => null);
     if (r.status === 403 && body?.code === "ORGANISATION_KEEPS_ON") { notePause(session, false); rememberPausable(false); return relay(ORGANISATION_KEEPS_ON); }
     if (r.ok && body?.state === "pending") {
@@ -4206,14 +4211,14 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       err(`decidio hook: "${short}" is authorized by policy (decision ${dLabel}${auth.receiptId ? `, receipt ${auth.receiptId}` : ""}, sealed) - no output, so Claude Code's own permission check still decides; this covers this one execution only.`);
       return connectNotice ? out({}) : 0;
     }
-    const holdRaw = Number(process.env.DECIDIO_HOOK_HOLD_MS ?? "90000");
     const launcherLeft = 125_000 - (Date.now() - HOOK_STARTED_AT);
-    const held = await hookHold(cfg, auth.decisionId, Math.max(0, Math.min(Number.isFinite(holdRaw) && holdRaw >= 0 ? Math.min(holdRaw, HOOK_HOLD_CAP_MS) : 90_000, launcherLeft)), { s: sKey, n: challenge });
+    const held = await hookHold(cfg, auth.decisionId, Math.max(0, Math.min(hookHoldMs(process.env.DECIDIO_HOOK_HOLD_MS), launcherLeft)), { s: sKey, n: challenge });
     const st = held.status;
     if (!st) return deny(`Decidio: "${short}" is routed for approval as decision ${dLabel}, but its status could not be read (${held.lastError ?? "no answer"}). ${w.ran} When the gate is reachable, run \`npx @decidio/sdk hook wait ${auth.decisionId}\` and then retry EXACTLY the same ${w.noun}.`);
     if (st.state === "pending") return deny(
-      `Decidio: "${short}" needs a person's approval - decision ${dLabel} is in ${CONNECTED_APPROVER ? `${CONNECTED_APPROVER}'s` : "their"} queue${where ? ` (${where})` : ""}; they see it on their phone, Slack, Teams or the web. ${w.ran} Tell the user it is waiting for ${CONNECTED_APPROVER ?? "the approver"}.${CONNECTED_UNANSWERED ? ` If nobody has said yet whether another person approves this computer's requests, tell the user: "Should another person approve this?" is answered once on Decidio's Coding Agents page${CONNECTED_APP_URL ? ` (${CONNECTED_APP_URL}/connect/agents/coding)` : ""}, by the workspace owner's rule or by the computer's own person. A request made before the answer keeps it: its owner can't approve that one - another approver can, or ask again in a new session.` : ""} To continue: run \`npx @decidio/sdk hook wait ${auth.decisionId}\` (it returns when they decide), then retry EXACTLY the same ${w.noun} - not a variant of it, and do not work around this gate.`,
-      `Decidio: waiting for ${CONNECTED_APPROVER ?? "a person"}'s approval (${dLabel})${where ? ` - ${where}` : ""}. ${w.ran} Claude continues once it is approved.`);
+      `Decidio: waiting for ${CONNECTED_APPROVER ? `${CONNECTED_APPROVER}'s` : "the approver's"} approval (${dLabel}) - approve it in Slack, Teams or the Decidio app. Run \`npx @decidio/sdk hook wait ${auth.decisionId}\` in the background, then retry EXACTLY the same ${w.noun} once it's approved.\n`
+      + `Decidio: "${short}" needs a person's approval - decision ${dLabel} is in ${CONNECTED_APPROVER ? `${CONNECTED_APPROVER}'s` : "their"} queue${where ? ` (${where})` : ""}; they see it on their phone, Slack, Teams or the web. ${w.ran} Tell the user it is waiting for ${CONNECTED_APPROVER ?? "the approver"}.${CONNECTED_UNANSWERED ? ` If nobody has said yet whether another person approves this computer's requests, tell the user: "Should another person approve this?" is answered once on Decidio's Coding Agents page${CONNECTED_APP_URL ? ` (${CONNECTED_APP_URL}/connect/agents/coding)` : ""}, by the workspace owner's rule or by the computer's own person. A request made before the answer keeps it: its owner can't approve that one - another approver can, or ask again in a new session.` : ""} To continue: run \`npx @decidio/sdk hook wait ${auth.decisionId}\` in the background (it returns when they decide), then retry EXACTLY the same ${w.noun} - not a variant of it, and do not work around this gate.`,
+      `Decidio: waiting for ${CONNECTED_APPROVER ?? "a person"}'s approval (${dLabel})${where ? ` - ${where}` : ""}. ${w.ran} Claude waits in the background and continues once it is approved.`);
     if (st.state === "rejected" && unansweredOf(st)) return deny(`Decidio: "${short}" closed unanswered (decision ${dLabel}) - ${UNANSWERED_WORDS} ${w.ran} If it is still needed, retry EXACTLY the same ${w.noun} to ask again. ${NOT_ANOTHER_WAY}`, `Decidio: ${auth.decisionId} unanswered`);
     if (st.state === "rejected" || st.state === "blocked") return deny(`Decidio: "${short}" was ${st.state} (decision ${dLabel}${st.reason ? `: ${st.reason}` : ""}) for this exact change (${hookRedact(g.subject.display)}) - ${st.state === "rejected" ? "the person refused it" : "it was blocked"}. Do not retry it or a variant of it; tell the user. ${NOT_ANOTHER_WAY} ${g.subject.fingerprint ? w.anew : ""}`.trim(), `Decidio: ${auth.decisionId} ${st.state}`);
     const chk = await checkApproval(cfg, auth.decisionId, request, { status: st });
@@ -4346,7 +4351,7 @@ function cmdHookRules(): number {
   if (extras.length) { log(`From DECIDIO_HOOK_EXTRA_RULES (${process.env.DECIDIO_HOOK_EXTRA_RULES}):`); for (const r of extras) log(`  ${r.category.padEnd(18)} ${pauseCol(r.category)} ${r.summary}`); }
   else if (!team.length) log(`Add your own: DECIDIO_HOOK_EXTRA_RULES=<file.json> with [{ "category": "deploy", "pattern": "^make deploy\\\\b", "summary": "make deploy" }] - each a regex over the whole command.`);
   log(`In Claude Code, "decidio pause <word>" pauses one kind for the session ("decidio pause" pauses them all) once you confirm it in Slack, Teams or the Decidio phone app; "decidio help" lists every command.`);
-  log(`The list is a client-side filter; your workspace's policy decides each request the hook sends. Hold: DECIDIO_HOOK_HOLD_MS (90000; capped at ${HOOK_HOLD_CAP_MS}, below the hook's 150 s timeout).`);
+  log(`The list is a client-side filter; your workspace's policy decides each request the hook sends. Hold: DECIDIO_HOOK_HOLD_MS (${HOOK_HOLD_DEFAULT_MS}; capped at ${HOOK_HOLD_CAP_MS}, below the hook's 150 s timeout).`);
   log(`Each request is bound to its SUBJECT as well as its text: a push to the branch and commit it would push, a delete to the paths, a statement to its database - so a refusal means "not this", and a new commit or a different path is a new request.`);
   log(`A file the command runs is followed - inside the project only (its real path: a symlink out of it is not followed), text, at most ${HOOK_FOLLOW_MAX / 1024} KB - and an edited file is a new request. A shell script, SQL file or program file is followed ONE level; a Makefile, justfile or package script up to ${HOOK_RUN_LEVELS} files deep (what its recipes and scripts run, read in turn):`);
   log(`  shell scripts      bash|sh|zsh|dash|ksh <f>, source <f>, . <f>, ./<f> - every line through the list above`);
@@ -4817,7 +4822,7 @@ async function cmdHookInstall(opts: { project: boolean; approver?: string; cli?:
   log(`  Gated: ${HOOK_RULES.map((r) => r.category).join(", ")} (npx @decidio/sdk hook rules lists the patterns; DECIDIO_HOOK_EXTRA_RULES adds yours).`);
   log(`  Approver: anyone in your workspace with a role other than the agent's owner (the person who ran init) - on the phone app, the web app, Slack or Teams.`);
   log(`           Nobody yet? Invite one: npx @decidio/sdk hook install --approver <email>   (single-use link; share by WhatsApp, SMS or email)`);
-  log(`  Flow: a gated command is held up to ${Math.min(Number(process.env.DECIDIO_HOOK_HOLD_MS ?? 90_000) || 90_000, HOOK_HOLD_CAP_MS) / 1000} s for the approver, then refused with its decision id; \`npx @decidio/sdk hook wait <id>\` returns when they decide,`);
+  log(`  Flow: a gated command is held up to ${hookHoldMs(process.env.DECIDIO_HOOK_HOLD_MS) / 1000} s for the approver, then refused with its decision id; \`npx @decidio/sdk hook wait <id>\`, run in the background, returns when they decide,`);
   log(`        and the SAME command retried then runs - once. A lab workspace allows 30 governed actions an hour; a gated command spends two (ask, retry).`);
   log(`  Reload: none needed - Claude Code picks up the settings file by itself. If a gated command is not asked about, open /hooks once (or restart Claude Code).`);
   if (opts.approver !== undefined) return inviteApprover(opts.approver);
@@ -6672,9 +6677,10 @@ CODING AGENTS (Claude Code)
                                        switches Decidio's check off. --off ends it (the switch stays as the computer's record)
   npx @decidio/sdk hook pretool|posttool   the hooks themselves: run by Claude Code with the tool call as JSON on
                                        stdin, never by hand. A gated command is held up to DECIDIO_HOOK_HOLD_MS
-                                       (90 s; at most 120 s) for the approver, then refused with its decision id; the SAME command
-                                       retried after approval runs once - its execution is recorded and that
-                                       approval is spent. No credentials, no gate, no answer = refused (fail closed).
+                                       (5 s; at most 120 s) for the approver, then refused with its decision id; Claude runs
+                                       hook wait <id> in the background, and the SAME command retried after
+                                       approval runs once - its execution is recorded and that approval is spent.
+                                       No credentials, no gate, no answer = refused (fail closed).
                                        --unconnected=tell (written into a shared file by connect): a computer with no
                                        credential is held until it connects, unless the team's owner chose to let it
                                        through after one notice - an answer Decidio signs, for a line with the team key.

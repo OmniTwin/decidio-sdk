@@ -212,7 +212,7 @@ export function assertVerdict(verdict: string, decisionId: string, reason?: stri
  *  installs nothing extra; Inngest and the OpenAI Agents SDK are not declared at all. Either way the
  *  contract is CHECKED here at bind time — a mismatch names the version it found, the range it wants, the
  *  beta status and the exact remediation, rather than failing somewhere deep in the engine later. These
- *  ranges and package.json's peer ranges are the SAME numbers (prodsec V040-02: they had drifted). */
+ *  ranges and package.json's peer ranges are the SAME numbers (they had drifted). */
 export const ENGINE_RANGES: Record<string, { pkg: string; min: string; lessThan: string }> = {
   langgraph: { pkg: "@langchain/langgraph", min: "0.2.0", lessThan: "2.0.0" },
   temporal: { pkg: "@temporalio/workflow", min: "1.9.0", lessThan: "2.0.0" },

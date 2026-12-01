@@ -66,10 +66,14 @@ Every later command that talks to Decidio reads `.env` from the same directory (
 never does). First run tip: pass
 `mode="blocking"` to `guard.protect(...)` to watch the whole loop live (trigger → route to a
 human → approve with `python -m decidio approvals approve <id>` → your function executes).
-A brand-new agent matches no auto-approve rule, so **every** request routes to a human —
-routing-by-default is the product working, not a misconfiguration. (A **block** is different: a
-named block rule, or the universal backstop when no active policy governs agents at all — fail
-closed, no human involved.)
+Nothing executes without either a named policy rule or a person. **In a new workspace with no
+rule switched on, Decidio blocks every agent request** and says why: `DecidioBlocked` carries
+Decidio's reason, "No policy is in force in this workspace, so Decidio blocks every agent request.
+The workspace owner switches on a rule in Rules." Every new workspace has a ready-made spending
+rule, switched off: its owner sets its amounts and switches it on in Rules (or in the guided setup).
+With a rule in force, a request no auto-approve rule covers **routes to a person** — the product
+working, not a misconfiguration. (A **block** is different: a named block rule refuses the action
+outright — fail closed, no human involved.)
 Other commands: `doctor` (config + connectivity + token scope), `receipt <id>` (download the
 sealed Authority Receipt). One runtime dependency — `cryptography`, which signs the request-bound
 identity proof and the execution report, so it is a base dependency rather than an extra (without

@@ -6,6 +6,16 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.22.0 - a default block says why (2026-11-29)
+
+- **A block with no policy in force says why.** In a new workspace with no rule switched on, Decidio blocks every agent
+  request. `DecidioBlocked` carries Decidio's own reason: "No policy is in force in this workspace, so Decidio blocks every
+  agent request. The workspace owner switches on a rule in Rules." An empty reason now falls back to "blocked by policy".
+  The README no longer says a new agent's requests go to a person by default.
+- The Claude Code hook's changes in `@decidio/sdk` 0.22.0 (the 5 s hold, the pause from a prompt with no source) are in the
+  TypeScript command line only. Upgrade: nothing to change.
+- Proof: `smoke.py`.
+
 ## 0.21.0 - managed approvals and source-available SDKs (2026-11-20)
 
 - **A new licence: the Functional Source License (FSL-1.1-ALv2)**. From this release the `decidio` package is licensed under

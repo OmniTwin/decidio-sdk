@@ -238,7 +238,7 @@ class PendingAction:
 
 
 def _outcome_from_head(head, decision_id: str, action: Optional[str] = None) -> Optional[dict]:
-    """ONE mapping from a ledger head to the truthful outcome for a signal that DID NOTHING (prodsec V040-01, first-run
+    """ONE mapping from a ledger head to the truthful outcome for a signal that DID NOTHING (first-run
     review of 0.4.1; TS twin outcomeFromHead). None when the head is in none of those states."""
     st = getattr(head, "state", None)
     if head is None or st is None:

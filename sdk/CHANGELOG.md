@@ -7,6 +7,23 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.22.0 - the hook answers in seconds, and a default block says why (2026-11-29)
+
+- **The Claude Code hook answers within a few seconds while a person decides.** The default hold is now 5 s instead of
+  90 s, because Claude Code shows nothing while a hook holds. `DECIDIO_HOOK_HOLD_MS` still overrides it, under the same
+  120 s cap. A request that is already decided, or decided within those seconds, still passes in the same call. Otherwise
+  the deny's first line says who approves, where, and the D-number, and Claude runs `hook wait <id>` in the background and
+  retries the same command once it is approved. Upgrade: nothing to change; set `DECIDIO_HOOK_HOLD_MS` to keep a longer hold.
+- **A pause asked from a prompt that carries no source is asked, not refused.** Some Claude Code versions send no source
+  with a submitted prompt, so `decidio pause` was refused there. It now makes the same pause request a person confirms in
+  Slack, Teams or the phone app, marked as unreported. A prompt marked with any other source is still refused.
+- **A block with no policy in force says why.** In a new workspace with no rule switched on, Decidio blocks every agent
+  request. `DecidioBlockedError` carries Decidio's own reason: "No policy is in force in this workspace, so Decidio blocks
+  every agent request. The workspace owner switches on a rule in Rules." The README no longer says a new agent's requests
+  go to a person by default.
+- Proof: `cli-smoke.ts` pins the 5 s default and the deny's single line break; `smoke.ts` and the Python twin's `smoke.py`
+  cover the block's reason.
+
 ## 0.21.0 - managed approvals and source-available SDKs (2026-11-20)
 
 - **Recorded emergency approvals for managed Claude Code.** During a Decidio outage, an administrator can enable the

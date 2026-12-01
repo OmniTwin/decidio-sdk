@@ -84,7 +84,7 @@ _XSD_FIELDS = _re_mod.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})
 
 
 def _is_calendrical_date_time_stamp(s: str) -> bool:
-    """XSD dateTimeStamp, CALENDRICALLY (prodsec V033-04): the regex holds the shape, this holds the
+    """XSD dateTimeStamp, CALENDRICALLY: the regex holds the shape, this holds the
     fields - month 1-12, a real day for that month and year, hour 0-23, minute 0-59, second 0-59, an
     offset within -14:00..+14:00. Spelled the same way in all three verifiers; no datetime construction
     (its leniency differs by runtime)."""

@@ -300,7 +300,7 @@ def verify_execution_report(
 def _redact_url(u: str) -> str:
     """The URL as it may be ECHOED in a refusal: userinfo masked - every branch of assert_safe_transport
     echoes through this, never the raw string. Covers the OPAQUE spelling too (`https:user:secret@`, no
-    `//`), which used to be echoed verbatim (prodsec V035-04; TS twin redactUrl)."""
+    `//`), which used to be echoed verbatim (TS twin redactUrl)."""
 
 
     u = _re.sub(r"//[^/?#]*@", "//***@", u)

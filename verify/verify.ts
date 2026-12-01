@@ -49,7 +49,7 @@ const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex
 const deriveHash = (canonical: string, prevHash: string | null) => sha256((prevHash ?? "") + canonical);
 const CRYPTOSUITE = "eddsa-jcs-2022";
 const XSD_DATE_TIME_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-/** XSD dateTimeStamp, CALENDRICALLY (prodsec V033-04): the regex holds the shape, this holds the
+/** XSD dateTimeStamp, CALENDRICALLY: the regex holds the shape, this holds the
  *  fields - month 1-12, a real day for that month and year, hour 0-23, minute 0-59, second 0-59, an
  *  offset within -14:00..+14:00. "2026-13-45T25:61:61Z" was VALID before, because digits are digits.
  *  Spelled the same way in all three verifiers; no Date construction (engine-defined leniency). */

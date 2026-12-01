@@ -98,7 +98,7 @@ export interface DecidioGateOpts<R = unknown> {
   claim?: (decisionId: string, claimKey: string) => Promise<ClaimOutcome>;
   /** Reports through YOUR activity. Return the gate's confirm response body (validated with
    *  `readConfirmResponse`) and it becomes the outcome; return nothing and the outcome says the SDK could
-   *  not read back what Decidio recorded (prodsec V035-03: a returned outcome used to be discarded). */
+   *  not read back what Decidio recorded (a returned outcome used to be discarded). */
   confirm?: (decisionId: string, result: unknown) => Promise<EvidenceOutcome | void>;
   /** Map your action's return value to the evidence Decidio records — the same option the core
    *  path takes. Every adapter's stderr note named it and no adapter accepted one, so on this

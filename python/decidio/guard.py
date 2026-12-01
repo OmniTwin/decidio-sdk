@@ -527,7 +527,7 @@ class Guard:
                 )
 
             if decision == "block":
-                raise DecidioBlocked(auth.get("reason", "blocked by policy"), decision_id)
+                raise DecidioBlocked(auth.get("reason") or "blocked by policy", decision_id)
 
             if decision == "route":
 

@@ -80,6 +80,9 @@ export interface ApprovalContext {
   context?: Record<string, string | number>;
 }
 
+/** Decidio blocked the action; fn never ran. `reason` is Decidio's own: with no policy in force in the workspace it reads
+ *  "No policy is in force in this workspace, so Decidio blocks every agent request. The workspace owner switches on a rule in
+ *  Rules." (the server's one reason for its deny-by-default); otherwise "blocked by policy". */
 export class DecidioBlockedError extends Error {
   constructor(public reason: string, public decisionId: string) {
     super(`Decidio blocked the action: ${reason}`);
@@ -200,7 +203,7 @@ async function reach(f: typeof fetch, url: string, op: string, init?: any): Prom
   try { return await f(url, init); }
   catch (e: any) { throw new DecidioNetworkError(url, op, e?.cause?.code ?? e?.code, e); }
 }
-/** THE ONE DESCRIBE VALIDATION (prodsec V033-05). The core wrapper refused a blank `action` and a
+/** THE ONE DESCRIBE VALIDATION. The core wrapper refused a blank `action` and a
  *  negative / non-finite `amount` before routing; the adapter gate canonicalized and posted them, so
  *  every engine door reached the mock authorization path with a request the core would have refused.
  *  Exported so `adapters/_gate.ts` calls the same function rather than a second copy that can drift. */

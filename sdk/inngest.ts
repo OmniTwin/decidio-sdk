@@ -29,7 +29,7 @@ export interface InngestClientLike {
  *  indistinguishable to the caller. */
 export type GateStepOutcome<R> =
   /** The action ran: the value AND what Decidio recorded (the step confirms before it returns). Encoded in the
-   *  type, not only in prose (prodsec V040-02): narrow on `status` and `confirmation` is there. */
+   *  type, not only in prose: narrow on `status` and `confirmation` is there. */
   | { status: "executed"; decisionId: string; value: R; confirmation: EvidenceOutcome; requestKey?: string }
   /** The action never ran — a human said no, or a rule blocked it — so there is nothing to confirm. */
   | { status: "rejected" | "blocked"; decisionId: string; value?: undefined; confirmation?: undefined };

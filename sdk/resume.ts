@@ -969,14 +969,14 @@ export class DecidioSuspendedError extends Error {
  *  it waits for reconcile(). Callers that switch exhaustively on this union must handle it. */
 /** `already_resolved` (0.3.5): this resume signal LOST the transition race to an earlier, FINAL answer
  *  (a denial, an execution that already ran, or a report already recorded) — `reason` names which. It used
- *  to read `unknown`, the word for "not ours" (prodsec V033-06). An `invoking` row is NOT final and answers
- *  `indeterminate` (prodsec V035-02). Both members are additive: an exhaustive switch over this union
+ *  to read `unknown`, the word for "not ours". An `invoking` row is NOT final and answers
+ *  `indeterminate`. Both members are additive: an exhaustive switch over this union
  *  gains a case per release, which the changelog announces. */
 /** `lost_race` (0.4.1): this signal lost the pre-invocation claim to ANOTHER ATTEMPT that is still in flight, or
  *  the invocation boundary could not be recorded at all (a store fault) - and it did NOTHING. (A boundary lost to
  *  an attempt already in flight reads `indeterminate`: that attempt may be running.) Nothing ran on this signal; the winner reports, or the entry stays
  *  parked for a later signal. It used to read `unknown` (the word for "not ours") for the claim loser and
- *  `no_handler` for the boundary loser although a handler was registered (prodsec V040-01). A loss to a FINAL
+ *  `no_handler` for the boundary loser although a handler was registered. A loss to a FINAL
  *  answer (a denial, an execution) stays `already_resolved`. Additive, like the two above. */
 /** `not_approved` (0.7.0): the signal said "approved" but DECIDIO does not record an approval for this
  *  decision (it is still pending, or answered a state this SDK does not recognise). Every resume signal
