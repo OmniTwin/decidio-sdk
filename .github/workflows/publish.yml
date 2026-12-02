@@ -1,5 +1,5 @@
 # Builds and publishes the Decidio SDK packages from this repository on a release tag (sdk-v*):
-#   @decidio/verify, @decidio/sdk and decidio on npm, with provenance; decidio on PyPI, with attestations.
+#   @decidio/verify, @decidio/sdk and decidio on npm, with provenance; decidio-verify and decidio on PyPI, with attestations.
 # Trusted publishing: npm and PyPI accept these uploads only from this workflow file in the `release` environment, which
 # a maintainer approves for every run. No registry token is stored anywhere.
 # Every package is checked against release.json (scripts/check-release.mjs) before the first upload.
@@ -51,11 +51,12 @@ jobs:
 
       # twine is the version the PyPI action below bundles (v1.14.3: twine 7.0.0), so a distribution PyPI's upload would refuse
       # stops the run here, before anything is published to npm (0.20.0 published npm and then failed at PyPI).
-      - name: Build decidio (Python), and check it the way the PyPI upload will
+      - name: Build decidio-verify and decidio (Python), and check them the way the PyPI upload will
         run: |
           python -m pip install --quiet build twine==7.0.0
+          python -m build --outdir pydist-verify verify-python
           python -m build --outdir pydist python
-          python -m twine check --strict pydist/*
+          python -m twine check --strict pydist-verify/* pydist/*
 
       - name: Check every package against release.json
         run: node scripts/check-release.mjs
@@ -77,6 +78,13 @@ jobs:
           cd alias
           V=$(node -p "require('./package.json').version")
           if npm view "decidio@$V" version > /dev/null 2>&1; then echo "decidio@$V is already on npm."; else npm publish --access public --provenance; fi
+
+      # decidio pins decidio-verify at the same version, so the verifier is uploaded first.
+      - name: Publish decidio-verify (PyPI)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3 (twine 7.0.0)
+        with:
+          packages-dir: pydist-verify
+          skip-existing: true
 
       - name: Publish decidio (PyPI)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3 (twine 7.0.0)
