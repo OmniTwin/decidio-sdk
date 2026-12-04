@@ -15,9 +15,9 @@ function b58encode(buf: Buffer): string {
   return str;
 }
 
-/** Sorted-key JCS — must match apps/api/src/canonical.ts byte-for-byte.
+/** Sorted-key JCS — must match the Decidio server's canonical form byte-for-byte.
  *
- *  ONE IMPLEMENTATION (F-006). This was a module-local copy that reached `JSON.stringify` for every
+ *  ONE IMPLEMENTATION. This was a module-local copy that reached `JSON.stringify` for every
  *  primitive, so it applied NONE of the strict rules the exported canonicalizer enforces — most
  *  sharply, it emitted an escaped lone surrogate instead of refusing it. The bytes a bound proof
  *  SIGNS and the bytes the digest BINDS are the two places that must never disagree with the value

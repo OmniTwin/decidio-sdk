@@ -54,7 +54,7 @@ def post(transport: Transport, api_url: str, path: str, body: dict, api_token: O
             _body = json.loads(text) if text else None
         except Exception:
             _body = text
-        raise DecidioHttpError(status, path, _body)
+        raise DecidioHttpError(status, path, _body, tokenless=not api_token)
     return json.loads(text) if text else {}
 
 
@@ -64,7 +64,7 @@ def get(transport: Transport, api_url: str, path: str, api_token: Optional[str],
     status, text = transport.request("GET", api_url.rstrip("/") + path, _headers(api_token), None)
     if not (200 <= status < 300):
         from .errors import DecidioHttpError
-        raise DecidioHttpError(status, path)
+        raise DecidioHttpError(status, path, tokenless=not api_token)
     return json.loads(text) if text else {}
 
 

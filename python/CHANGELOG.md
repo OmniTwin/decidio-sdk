@@ -6,6 +6,44 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.23.0 - a suspended request says where it waits (2026-12-02)
+
+- **`@guard.approve` returns the decorated function's own value.** BREAKING for Python decorator callers who
+  read `.value`. A decorator now does what a Python decorator conventionally does: `create_opp(o)` returns what `create_opp`
+  returned, async-aware, with the name, signature and docstring kept. `@guard.approve(describe, returns="execution")` returns
+  the full `ProtectedExecution` as before; any other `returns` raises `TypeError` at decoration. `guard.protect` and
+  `guard.protect_best_effort` are unchanged. Nothing Decidio recorded goes quiet: the SDK still prints when the report wasn't
+  recorded or the execution wasn't confirmed, and `with_context=True` still hands the function its decision id as
+  `idempotency_key`. **Upgrade:** drop `.value` after a decorated call, or decorate with `returns="execution"`. npm is
+  unaffected: TypeScript has no decorator for plain functions.
+
+- **The receipt verifier is its own package: `decidio-verify` (Apache-2.0).** The verifier and its RFC 8785
+  canonicaliser moved, unchanged, into [`decidio-verify`](https://pypi.org/project/decidio-verify/), the Python twin of
+  `@decidio/verify`, so anyone can check a receipt under Apache-2.0 without this SDK. `decidio` depends on it, pinned to
+  the same version, and `decidio.verify` and `decidio.jcs` are its modules (the same objects), so
+  `from decidio import verify`, `from decidio.verify import verify_receipt`, `python -m decidio.verify` and
+  `python -m decidio verify` work as before. New: `decidio-verify receipt.json` and `python -m decidio_verify`. Upgrade:
+  nothing to change; `pip install -U decidio` brings both.
+- **A suspended request says where it waits.** `DecidioSuspended`'s message no longer says "It will resume when a human
+  approves." It says the request is parked in this agent's pending store (`.decidio-pending/` on local disk by default) and
+  resumes when a human approves and a worker or webhook runs against that same store; a redeploy that loses the store loses
+  the request. `guard.worker()` prints one line at start naming the directory. Upgrade: nothing to change; keep
+  `DECIDIO_PENDING_DIR` on persistent storage, or build `ResumeController(store=...)` on a shared store.
+- **`@guard.approve(describe)` without `action=` resumes in a fresh process.** A cold `guard.worker()` logged
+  "cannot resume … no function is registered" on every poll until `action=` was given. It now runs each such wrapper's
+  `describe` on the parked, integrity-checked arguments and takes the one whose answer is that request's action, amount and
+  scope. None or several run nothing (`no_handler`, as before), and the no-handler lines print once per decision. Declaring
+  `action=` stays the direct way.
+- **The docstrings say what `@guard.approve` returns ** `decidio/__init__.py` and `Guard.approve` said "no rename,
+  no call-site change", but the decorator returns a `ProtectedExecution`, as `guard.protect` does: a caller that used the
+  result reads `.value` (a caller that read `r["status"]` crashed after the action had run). Words only; no behaviour change,
+  nothing to do on upgrade.
+- **A tokenless 401 says no agent token is set, and the evidence gap reads plainly.** With no `DECIDIO_API_TOKEN`, a
+  401/403's `DecidioHttpError` said the token "may have expired or been revoked"; it now says no agent token is set, then the
+  same `init` line (still `retryable` False; a guard that sent a token keeps the old words). `DecidioHttpError` takes an
+  optional `tokenless=` keyword. The unconfirmed-execution diagnostic read "no a record id ... and no a success flag"; it
+  reads "no record id ... and no success flag". No upgrade step.
+
 ## 0.22.0 - a default block says why (2026-11-29)
 
 - **A block with no policy in force says why.** In a new workspace with no rule switched on, Decidio blocks every agent
@@ -14,7 +52,6 @@ upgrade, and what proved it.
   The README no longer says a new agent's requests go to a person by default.
 - The Claude Code hook's changes in `@decidio/sdk` 0.22.0 (the 5 s hold, the pause from a prompt with no source) are in the
   TypeScript command line only. Upgrade: nothing to change.
-- Proof: `smoke.py`.
 
 ## 0.21.0 - managed approvals and source-available SDKs (2026-11-20)
 
@@ -28,8 +65,7 @@ upgrade, and what proved it.
   code `unanswered`, with `deadline`) and `approval_refusal` raise the new **`DecidioUnanswered`** (alias `DecidioUnansweredError`;
   `code`, `decision_id`, `deadline`) - NOT `DecidioRejected`, and not `expired`. The durable resume discards the parked action as
   final with the outcome status `unanswered`; a refused `/agent/confirm` for such a request names it. New exports:
-  `DecidioUnanswered`, `DecidioUnansweredError`, `unanswered_of`, `UNANSWERED_WORDS`. Proved by `smoke.py` (three checks, mirrored
-  in `smoke.ts`).
+  `DecidioUnanswered`, `DecidioUnansweredError`, `unanswered_of`, `UNANSWERED_WORDS`.
 
 ## 0.20.1 - published with attestations (2026-11-18)
 

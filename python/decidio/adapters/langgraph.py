@@ -87,8 +87,8 @@ def gate(guard: Any, ctx: dict, run: Callable[[], Any], evidence: Any = None) ->
     """Run `run()` behind the Decidio gate inside a LangGraph node.
 
     BETA: the gate semantics here are the shared ones (verdict allow-list, canonical arguments,
-    transport rule, evidence handling, the approval check); the engine integration is exercised
-    against a real LangGraph graph in adapters_smoke.py."""
+    transport rule, evidence handling, the approval check); the engine integration is tested
+    against a real LangGraph graph."""
     cfg = guard.config
 
 

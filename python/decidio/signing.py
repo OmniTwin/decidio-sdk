@@ -9,7 +9,7 @@ checks the did against the registry — so the gate PROVES who is calling, not a
 `cryptography` is a BASE dependency (still lazy-imported here, so an import of this module
 cannot fail at load time). It is not optional: without it a signed agent cannot produce a
 request-bound proof and can never reach a confirming tier, which is the whole point of the
-signing path. canonicalize is byte-identical to apps/api/src/canonical.ts so a proof signed here
+signing path. canonicalize is byte-identical to the Decidio server's, so a proof signed here
 verifies there.
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ def _b64url(b: bytes) -> str:
 
 
 def canonicalize(v: Any) -> str:
-    """Sorted-key JCS — must match apps/api/src/canonical.ts byte-for-byte.
+    """Sorted-key JCS — must match the Decidio server's canonical form byte-for-byte.
 
     ONE implementation, shared with canonical.canonical_json: the digest an execution report
     binds and the bytes a bound proof signs have to be the same function, or the two

@@ -5,7 +5,126 @@ the gate, signing, receipts and the verifier - is conformance-locked between the
 first-run surfaces (the fork, `--demo`, the code sign-in) are TypeScript-first and named as such in the parity
 allowlist. Each entry names what changed, what a reader must do on upgrade, and what proved it.
 
-## Unreleased
+## 0.23.0 - a suspended request says where it waits, and the command line says where a command goes (2026-12-02)
+
+- **Codex on your computer (`connect --host codex`, `hook lock --host codex`).** The guard holds Codex CLI and Codex Desktop's
+  destructive commands.
+  - Trial mode writes `~/.codex/hooks.json`. Codex runs the hook only after the person approves it in Codex → Settings → Hooks.
+  - On Linux, the lock merges into `/etc/codex/requirements.toml`.
+  - A fail-closed launcher refuses the command when the guard crashes, hangs, is missing or answers in another shape.
+  - `hook pretool|posttool|prompt|session` take `--host <id>`; the default is `claude-code`, so existing lines are unchanged.
+  - Codex in the cloud isn't held.
+  - Upgrade: nothing to change for Claude Code.
+  - Each coding host has its own connection, so Codex's requests are filed under a Codex agent. Codex asks you to pair once.
+- **Cursor on your computer (`connect --host cursor`, `hook lock --host cursor`).** The guard holds the destructive commands and
+  file writes of Cursor's agent CLI and its desktop app (now called Grok Build).
+  - Trial mode writes `~/.cursor/hooks.json`, which Cursor reads at once. The hook is written with `failClosed`, and a launcher
+    refuses the command when the guard crashes, hangs, is missing or answers in another shape.
+  - On Linux, the lock merges into `/etc/cursor/hooks.json` and removes Decidio's user-level hook; elsewhere `--print` gives the
+    handlers for device management.
+  - The hook reads input that starts with a byte-order mark, as Cursor sends it on Windows.
+  - Cursor's MCP tool calls and cloud agents aren't held yet.
+  - Upgrade: nothing to change for Claude Code or Codex.
+- **The guard holds a command that removes or changes its own hook files however it is written.** A command that names
+  Claude Code's settings or plugin files, or Codex's `hooks.json`/`config.toml`, and does more than read them now waits for a
+  person. This covers a variable holding the path, a .NET or Python or Node call, a path built from parts, and Codex's own
+  patch command run from the shell. Reading those files (`cat`, `Get-Content`, `git diff`, `sed -n`) still runs.
+  - Upgrade: nothing to change. A command that touches those files in a new way may now ask where it ran before.
+- **Codex on Windows with Node in `C:\Program Files`.** `connect --host codex` now works with Node's default install folder, and
+  with a Windows profile folder that has a space in it.
+- **`connect` run by Codex sets up Codex.** In a Codex session, a plain `connect` connects Codex (as `--host codex`) and says so.
+- **The lock now disables bypass mode where Claude Code reads it.** Earlier locks put `disableBypassPermissionsMode` at the top
+  level of the managed settings, where Claude Code ignores it, so a locked computer could still start in bypass mode. It now sits
+  under `permissions`.
+  - Upgrade: re-run the lock (`cd / && sudo -H npx @decidio/sdk@<version> hook lock`, with `--strict` if you used it), or re-deploy
+    `hook lock --print`'s document wherever your device management holds it.
+- **`hook lock --print` on Windows prints a Windows document.** Node runs by absolute path with no shell, Node's start-up
+  variables (`NODE_OPTIONS` and the rest) are pinned empty, and Claude's file tools can't edit PowerShell profiles or Decidio's own
+  folder. It also says what the lock needs: the SDK installed from an administrator prompt under `C:\Program Files\Decidio` (never
+  `C:\ProgramData`), Node installed for all users, and the document delivered through the `Settings` value under
+  `HKLM\SOFTWARE\Policies\ClaudeCode` (Intune, Group Policy), claude.ai's server-managed settings, or
+  `C:\Program Files\ClaudeCode\managed-settings.d`. Native Windows has no sandbox: `--strict` is refused there (run Claude Code
+  in WSL2 for it).
+- **On macOS, `hook lock` refuses where your organisation's Claude Code profile outranks the lock's file**, and says to put
+  `--print`'s document in that profile.
+- **A protection score.** `connect` and `doctor` say how hard Decidio is to switch off on this computer - Weak (trial, or a lock
+  that a higher source outranks), Fair (locked), Good (locked, and Claude Code itself the administrator's install), Strong (and
+  the sandbox, or the lock delivered by device management) - and the one next step. On macOS and Linux, `doctor` offers to run the
+  lock (it shows the command and asks first). A trial computer's session start mentions the score once a week; a computer whose
+  lock is outranked, every session. The session-start report adds whether `claude` is the administrator's install, so the
+  dashboard's Computers panel shows each computer's score.
+  - Upgrade: update Decidio's server before this SDK reaches your computers; an older server refuses the new report field (the
+    report is best effort, so only that report is lost).
+- **Reading a hook file through PowerShell's pipeline no longer asks.** `Get-Item ... | Select-Object ...` and the other read-only
+  pipeline commands run; deleting or writing through a pipe still asks.
+- **`connect` run inside Codex's sandbox says what to do.** Codex's sandbox has no network access, so `connect` there can't reach
+  Decidio; it now says so and asks for the same command to be run outside the sandbox (Codex asks you to approve that) or in a
+  terminal.
+- **A held command on Codex is retried by Codex itself.** Codex's sandbox can't run a background `hook wait`, so the refusal tells
+  Codex to wait 10 seconds and retry exactly the same command, up to 4 times, then to ask you once it has waited about a minute. Each
+  retry asks about the same request, never a new one. Claude Code is unchanged.
+- **The README has a "Coding agents" section:** Claude Code, Codex, and Cursor (coming soon).
+- **A Mac whose Claude Code profile outranks the lock is told so (macOS).** Claude Code takes its managed settings from the first
+  source that has any, and an organisation's device-management profile (`com.anthropic.claudecode`) comes before the
+  managed-settings folder where `hook lock` writes. With such a profile, the lock is never read. `connect` now reads the profile
+  before saying "Locked" or offering the lock: when it outranks the lock, `connect` says the lock won't hold, points to
+  `npx @decidio/sdk hook managed-settings` (the hooks for that profile, or `"managedSourcesBehavior": "merge"` in it), and leaves
+  the computer in trial mode. A profile that can't be read is warned about. On such a computer the person's own hook line
+  reports it to the workspace, and the Computers panel shows "locked, but outranked by a device profile".
+- **The guard asks before a change to Claude Code's device-management profile (macOS).** A shell write, move or delete of
+  `/Library/Managed Preferences/com.anthropic.claudecode*` or a per-user copy, `defaults write|import|delete|rename` on
+  `com.anthropic.claudecode`, any other command that names that domain or file and does more than read it (a script run by
+  `python -c` too), and `profiles install|remove` ask a person, sudo or not. Reading the profile and listing profiles
+  don't. `plutil`, `PlistBuddy`, `ditto`, `install` and `rsync` now count as writers of the paths they name, for the lock's
+  folders too.
+- **The guard on the lock now sees macOS's lock folders (macOS).** The lock's folders on a Mac are under
+  `/Library/Application Support`, a path with a space. A shell command that wrote, moved or deleted there, quoted
+  (`'/Library/Application Support/ClaudeCode/...'`) or escaped (`Application\ Support`), was read as two words. So it didn't ask,
+  where the same command on Linux asks. Every spelling now asks, and reading there still doesn't. The same reading applies to any
+  quoted path to Claude Code's settings.
+- **Commands run from a project reached through a link are read as inside it.** When the folder Claude Code reports was a
+  linked spelling of the project (macOS's `/tmp` and `/var` lead to `/private/...`), the hook treated it as outside the project.
+  It didn't read the project's Makefile or package scripts, and it showed the request's folder as an absolute path. The hook now
+  compares through links.
+- **The update notice under a linked folder names the local upgrade.** A project-local install in a linked folder was offered
+  `npm i -g`. It is now offered `npm i @decidio/sdk@latest` in the project.
+- **The lock offer and the lock's commands use `sudo -H` (macOS).** On macOS, sudo keeps the person's home folder and PATH
+  (measured). So `connect`'s lock offer and the printed `sudo npx ... hook lock` left root-owned files in the person's npm cache,
+  and their next `npm` or `npx` failed with EACCES. The offer now runs `sudo -H /usr/bin/env PATH=<the checked Node's folder>:/usr/bin:/bin
+  <its npx> ...`, so npx finds the administrator's Node even when nvm or Homebrew comes first in PATH. Every printed line says
+  `cd / && sudo -H npx @decidio/sdk ...`. Linux is unchanged (its sudo already resets HOME). Upgrade: if an earlier lock left
+  root-owned files, run `sudo chown -R "$(id -u):$(id -g)" ~/.npm` once.
+
+- **`@decidio/verify` checks receipts again when npm runs it (security fix; upgrade now).** Run through npm's bin link
+  (`npx @decidio/verify`, `node_modules/.bin/decidio-verify`, a global install), 0.22.0 and earlier printed nothing and
+  exited 0 for any receipt, an empty `{}` included, so `decidio-verify receipts/*.json && promote` promoted anything. It
+  now recognises its own link and, if it can't tell, verifies rather than skipping. Not affected: `node dist/cli.js`, the
+  Windows `.cmd` shim, `npx @decidio/sdk verify` and the Python verifier. Upgrade: use 0.23.0; nothing else changes.
+
+- **The command line says where a command goes and what a late yes does.** A held command's line to the
+  person names the workspace; the reason Claude reads still carries no workspace name. `connect --force` says which workspace's
+  connection it replaces. `connect` says what a held command sends (the command with secrets removed, its folder and branch,
+  the last prompt) and who reads it. The warning for a Claude Code older than 2.1.295 reads plainly and still blocks nothing.
+  `receipt` with no sign-in says you're not signed in, instead of "no sealed record". No upgrade step.
+- **A suspended request says where it waits.** `DecidioSuspendedError`'s message no longer says "It will resume when a
+  human approves." It says the request is parked in this agent's pending store (`.decidio-pending/` on local disk by
+  default) and resumes when a human approves and a worker or webhook runs against that same store; a redeploy that loses the
+  store loses the request. `guard.worker()` prints one line at start naming the directory. Upgrade: nothing to change; keep
+  `DECIDIO_PENDING_DIR` on persistent storage, or build the controller with `createDecidioResume({ store })` on a shared store.
+- **A wrapper without a declared `action` resumes in a fresh process.** `guard.protect(fn, describe)` in durable mode
+  is now found by a cold `guard.worker()`: the worker runs each such wrapper's `describe` on the parked, integrity-checked
+  arguments and takes the one whose answer is that request's action, amount and scope. None or several run nothing
+  (`no_handler`, as before), and the no-handler lines print once per decision instead of on every poll. Declaring
+  `{ action }` stays the direct way.
+- **The Python docstrings say what `@guard.approve` returns ** They said "no rename, no call-site change", but the
+  decorator returns a `ProtectedExecution`, as `guard.protect` does here: a caller that used the result reads `.value`. Words
+  only; no behaviour change, nothing to do on upgrade. The web app's Agents page says the same.
+- **A tokenless 401 says no agent token is set, and `connect` stops offering the web to its own approver.** With no
+  `DECIDIO_API_TOKEN`, a 401/403's `DecidioHttpError` said the token "may have expired or been revoked"; it now says no agent
+  token is set, then the same `init` line (still `retryable: false`; a guard that sent a token keeps the old words).
+  `new DecidioHttpError(status, endpoint, body?, tokenless?)` takes the new flag last and optional. When the approver is the
+  person connecting, `connect` says "Approvals go to <you> - on the phone app, Slack or Teams", no longer "or the web", which
+  the line after it rules out. No upgrade step.
 
 ## 0.22.0 - the hook answers in seconds, and a default block says why (2026-11-29)
 
@@ -21,8 +140,7 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
   request. `DecidioBlockedError` carries Decidio's own reason: "No policy is in force in this workspace, so Decidio blocks
   every agent request. The workspace owner switches on a rule in Rules." The README no longer says a new agent's requests
   go to a person by default.
-- Proof: `cli-smoke.ts` pins the 5 s default and the deny's single line break; `smoke.ts` and the Python twin's `smoke.py`
-  cover the block's reason.
+- Tested: the 5 s default, the deny's single line break and the block's reason, in both the TypeScript and Python SDKs.
 
 ## 0.21.0 - managed approvals and source-available SDKs (2026-11-20)
 
@@ -56,7 +174,7 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
   Code starts the hook for them - by the path's spelling, so a hard link never matches and a link is unmeasured. `ln`, `link`, `cp -l`/`cp -s` and `mklink` over a
   protected file, or making a second name for one, are asked about. A recursive delete through a linked folder names where it leads
   and binds the real place (a re-pointed link is a new request). A card field cut to its limit ends "… (+N characters)". **On
-  upgrade:** nothing to do; a path that is plainly itself reads and binds as before. Proved by `cli-smoke.ts` (five checks).
+  upgrade:** nothing to do; a path that is plainly itself reads and binds as before.
 - **`hook lock --strict` holds Claude's file tools too, and fails closed without its sandbox**.
   The strict lock now adds Read deny rules for the credential folders it already hides from shell commands (Claude Code's sandbox
   holds shell commands only), and sets the sandbox's `failIfUnavailable`: on Linux without bubblewrap and socat, on WSL1 (or on Ubuntu while
@@ -76,8 +194,7 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
   "closed unanswered" - never "the person refused it" - and a retry of the same change asks again (Decidio closes the old request
   and makes a new one). A `/agent/confirm` refused for such a request names it in its note. New exports: `DecidioUnansweredError`,
   `unansweredOf`, `UNANSWERED_WORDS`. **On upgrade:** code that catches `DecidioRejectedError` to mean "a person said no" no longer
-  sees unanswered requests there - catch `DecidioUnansweredError` to ask again. Proved by `smoke.ts` (three checks, mirrored in
-  `smoke.py`) and `cli-smoke.ts` (the hook and `hook wait`).
+  sees unanswered requests there - catch `DecidioUnansweredError` to ask again.
 
 ## 0.20.1 - the Python package reaches PyPI (2026-11-18)
 

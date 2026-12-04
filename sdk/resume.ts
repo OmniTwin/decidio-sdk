@@ -499,7 +499,7 @@ export class MemoryPendingStore implements PendingStore {
 
 /** The ACL principal for THIS process, resolved from the token SID rather than the login name.
  *
- *  Shared by every hardening site (F-009): the durable pending directory AND the `.env` the CLI
+ *  Shared by every hardening site: the durable pending directory AND the `.env` the CLI
  *  writes. `writeSecretFile` had its own weaker copy that granted `userInfo().username` — who
  *  logged IN, which is not always who is writing. A Windows service, a scheduled task or an
  *  impersonated thread has a different effective identity, and granting the wrong name while
@@ -959,7 +959,7 @@ export class DecidioStateCorruptError extends Error {
  *  complete it later. */
 export class DecidioSuspendedError extends Error {
   constructor(public decisionId: string, public action: string) {
-    super(`Decidio suspended "${action}" for async approval (decision ${decisionId}). It will resume when a human approves.`);
+    super(`Decidio suspended "${action}" for async approval (decision ${decisionId}). It is parked in this agent's pending store (.decidio-pending/ on local disk by default) and resumes when a human approves and a worker or webhook runs against that same store - a redeploy that loses the store loses the request.`);
     this.name = "DecidioSuspendedError";
   }
 }
@@ -1145,6 +1145,10 @@ export interface ResumeController extends ResumeConfig {
    *  it. `withApproval` auto-registers on the hot path; a cold worker/service should
    *  register at startup so it can resume actions it never originated. */
   register(action: string, fn: (...args: any[]) => Promise<any>, evidence?: (result: any) => unknown, withContext?: boolean): void;
+  /** Remember a wrapper made WITHOUT a declared action: a cold worker finds no fn under a parked entry's action, so it
+   *  runs each such wrapper's `describe` on the parked (integrity-checked) arguments and takes the ONE whose answer is that
+   *  entry's action, amount and scope - the same answer that routed it. None or several: nothing runs (no_handler, as before). */
+  registerUnnamed(describe: (...args: any[]) => { action: string; amount: number; scope?: string }, fn: (...args: any[]) => Promise<any>, evidence?: (result: any) => unknown, withContext?: boolean): void;
   /** Park a routed action WITH its integrity binding (prefer this over store.put — the
    *  binding is what lets resolve() refuse a tampered payload). */
   park(p: Omit<PendingAction, "createdAt" | "argsSig">): Promise<void>;
@@ -1246,7 +1250,7 @@ async function postConfirm(cfg: ResumeConfig, decisionId: string, body: Record<s
   if (!r.ok) {
     const raw = await r.text().catch(() => "");
     let parsed: unknown = raw; try { parsed = raw ? JSON.parse(raw) : undefined; } catch { }
-    throw new DecidioHttpError(r.status, "/agent/confirm", parsed);
+    throw new DecidioHttpError(r.status, "/agent/confirm", parsed, !cfg.apiToken);
   }
   const parsed: any = await r.json().catch(() => null);
   return readConfirmResponse(parsed, { signed: !!body.requesterIdentity, capturedResponse: body.capturedResponse, journalled });
@@ -1271,7 +1275,7 @@ async function statusOf(cfg: StatusConfig, decisionId: string): Promise<Decision
   const r = await f(cfg.apiUrl.replace(/\/$/, "") + "/agent/status/" + encodeURIComponent(decisionId), {
     headers: { ...(cfg.apiToken ? { authorization: `Bearer ${cfg.apiToken}` } : {}) },
   });
-  if (!r.ok) throw new DecidioHttpError(r.status, `/agent/status/${decisionId}`);
+  if (!r.ok) throw new DecidioHttpError(r.status, `/agent/status/${decisionId}`, undefined, !cfg.apiToken);
   return r.json() as any;
 }
 
@@ -1477,6 +1481,22 @@ function webhookBody(o: ResumeOutcome) {
 export function createDecidioResume(opts: ResumeConfig & { store: PendingStore }): ResumeController {
   assertStoreV2(opts.store);
   const registry = new Map<string, { fn: (...args: any[]) => Promise<any>; evidence?: (result: any) => unknown; withContext?: boolean }>();
+  const unnamed: { describe: (...args: any[]) => { action: string; amount: number; scope?: string }; fn: (...args: any[]) => Promise<any>; evidence?: (result: any) => unknown; withContext?: boolean }[] = [];
+  const unnamedPicked = new Map<string, { fn: (...args: any[]) => Promise<any>; evidence?: (result: any) => unknown; withContext?: boolean }>();
+  const resolveUnnamed = (pending: PendingAction): { fn: ((...args: any[]) => Promise<any>) | null; hits: number } => {
+    const hits: typeof unnamed = [];
+    for (const w of unnamed) {
+      if (hits.some((h) => h.fn === w.fn)) continue;
+      try {
+        const ctx = w.describe(...structuredClone(pending.args));
+        if (ctx?.action === pending.action && ctx.amount === pending.amount && (ctx.scope ?? null) === (pending.scope ?? null)) hits.push(w);
+      } catch { }
+    }
+    if (hits.length !== 1) return { fn: null, hits: hits.length };
+    const w = hits[0]!;
+    unnamedPicked.set(pending.decisionId, { fn: w.fn, evidence: w.evidence, withContext: w.withContext });
+    return { fn: w.fn, hits: 1 };
+  };
   const secret = opts.webhookSecret ?? "";
   const integrityKey = (): string => ctrl.webhookSecret ?? ctrl.apiToken ?? "";
   let unsignedHandlerWarned = false;
@@ -1495,7 +1515,7 @@ export function createDecidioResume(opts: ResumeConfig & { store: PendingStore }
     let reported: unknown;
     let haveReported = false;
     let buildProblem: string | undefined;
-    const evidenceMapper = registry.get(pending.action)?.evidence ?? ctrl.evidence;
+    const evidenceMapper = (registry.get(pending.action) ?? unnamedPicked.get(pending.decisionId))?.evidence ?? ctrl.evidence;
     try {
       reported = toCanonical((evidenceMapper ? evidenceMapper(result) : result) ?? null, "evidence(result)");
       haveReported = true;
@@ -1560,6 +1580,7 @@ export function createDecidioResume(opts: ResumeConfig & { store: PendingStore }
   }
 
   const refusalWarned = new Set<string>();
+  const noHandlerWarned = new Set<string>();
   const refuseOnce = (decisionId: string, msg: string, tail?: string) => {
     if (refusalWarned.has(decisionId)) return;
     refusalWarned.add(decisionId);
@@ -1606,14 +1627,20 @@ export function createDecidioResume(opts: ResumeConfig & { store: PendingStore }
       return finish({ status: "no_handler", decisionId, action: pending.action, reason: "parked payload unsigned (expected a signature)" });
     }
     if (integrity === "unbound") console.warn(`[decidio] executing ${decisionId} from an UNBOUND parked entry (this agent has no key material to bind or verify payloads) — its arguments cannot be integrity-checked. Run \`npx @decidio/sdk init\` to enable binding.`);
-    const fn = registry.get(pending.action)?.fn;
+    const named = registry.get(pending.action)?.fn;
+    const unnamedHit = named ? null : resolveUnnamed(pending);
+    const fn = named ?? unnamedHit?.fn ?? null;
     if (!fn) {
-      console.error(`[decidio] cannot resume ${decisionId}: no function is registered for action "${pending.action}" in THIS process.`);
-      console.error(`  A worker only re-executes actions registered where it runs. At startup, either declare the action on the wrapper:`);
-      console.error(`      const doIt = guard.protect(doItRaw, describe, { action: "${pending.action}" });`);
-      console.error(`  or register the raw function directly:`);
-      console.error(`      guard.register("${pending.action}", doItRaw);`);
-      console.error(`  then start the worker. The approved action stays parked until then — nothing is lost.`);
+      if (!noHandlerWarned.has(decisionId)) {
+        noHandlerWarned.add(decisionId);
+        if ((unnamedHit?.hits ?? 0) > 1) console.error(`[decidio] cannot resume ${decisionId}: ${unnamedHit!.hits} wrappers without a declared action all describe "${pending.action}" for these arguments - none is run.`);
+        else console.error(`[decidio] cannot resume ${decisionId}: no function is registered for action "${pending.action}" in THIS process.`);
+        console.error(`  A worker only re-executes actions registered where it runs. At startup, either declare the action on the wrapper:`);
+        console.error(`      const doIt = guard.protect(doItRaw, describe, { action: "${pending.action}" });`);
+        console.error(`  or register the raw function directly:`);
+        console.error(`      guard.register("${pending.action}", doItRaw);`);
+        console.error(`  then start the worker. The approved action stays parked in the store until then. (Shown once for each decision.)`);
+      }
       return finish({ status: "no_handler", decisionId, action: pending.action, reason: `no fn registered for action "${pending.action}" in this process — declare { action } on protect(), or call guard.register("${pending.action}", fn) at startup` });
     }
     const attemptId = randomUUID();
@@ -1690,7 +1717,7 @@ export function createDecidioResume(opts: ResumeConfig & { store: PendingStore }
 
     let result: unknown;
     try {
-      const entry = registry.get(pending.action);
+      const entry = registry.get(pending.action) ?? unnamedPicked.get(pending.decisionId);
       result = entry?.withContext
         ? await fn({ decisionId, attemptId, idempotencyKey: decisionId } satisfies ExecutionContext, ...(pending.args as any[]))
         : await fn(...(pending.args as any[]));
@@ -1732,6 +1759,10 @@ export function createDecidioResume(opts: ResumeConfig & { store: PendingStore }
       if (prev && prev.fn !== fn) console.warn(`[decidio] action "${action}" is being registered again with a DIFFERENT function — the latest one wins, and a resumed decision would run IT. Give each protected function its own action name.`);
       if (prev && prev.evidence && evidence && prev.evidence !== evidence) console.warn(`[decidio] action "${action}" is being registered again with a DIFFERENT evidence mapper — the latest one wins, and a resumed decision's record would carry ITS output. Give each protected function its own action name.`);
       registry.set(action, { fn, evidence: evidence ?? prev?.evidence, withContext: withContext ?? prev?.withContext });
+    },
+
+    registerUnnamed(describe, fn, evidence, withContext) {
+      unnamed.push({ describe, fn, evidence, withContext });
     },
 
     async park(p) {

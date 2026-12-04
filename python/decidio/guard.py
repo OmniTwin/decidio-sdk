@@ -141,7 +141,7 @@ def _post_authorize_once(transport: Transport, api_url: str, body: Dict[str, Any
             _b = json.loads(text) if text else None
         except Exception:
             _b = text
-        raise DecidioHttpError(status, "/agent/authorize", _b)
+        raise DecidioHttpError(status, "/agent/authorize", _b, tokenless=not api_token)
     return json.loads(text) if text else {}
 
 
@@ -234,6 +234,8 @@ class Guard:
 
 
         self._resume = resume
+        self._own_store_dir: Optional[str] = None
+        self._store_warned = False
         self._resume_lock = threading.RLock()
 
     @property
@@ -251,6 +253,7 @@ class Guard:
 
 
         self._resume = controller
+        self._own_store_dir = None
 
     @classmethod
     def from_env(cls) -> "Guard":
@@ -305,9 +308,10 @@ class Guard:
         self._assert_configured()
         with self._resume_lock:
             if self._resume is None:
+                self._own_store_dir = self.config.pending_dir or os.environ.get("DECIDIO_PENDING_DIR", ".decidio-pending")
                 self._resume = ResumeController(
                     api_url=self.config.api_url,
-                    store=FilePendingStore(self.config.pending_dir or os.environ.get("DECIDIO_PENDING_DIR", ".decidio-pending")),
+                    store=FilePendingStore(self._own_store_dir),
                     api_token=self.config.api_token,
                     webhook_secret=self.config.webhook_secret,
                     resume_url=self.config.resume_url,
@@ -326,7 +330,15 @@ class Guard:
         finishes any parked approval — so a suspended action survives a process restart. One line
         at startup. Production may swap this for the webhook (DECIDIO_RESUME_URL); the
         suspend/resume shape is identical. Returns a stop() callable."""
-        return self._ensure_resume().worker(interval=interval, timeout=timeout, on_resolved=on_resolved)
+        resume = self._ensure_resume()
+
+
+        if self._own_store_dir and not self._store_warned:
+            self._store_warned = True
+            print(f"[decidio] worker: parked requests live in {os.path.abspath(self._own_store_dir)} on this machine's disk - a redeploy or "
+                  "fresh container that does not keep it loses them. Keep it on persistent storage (DECIDIO_PENDING_DIR), or build the "
+                  "controller with ResumeController(store=...) on a shared PendingStore.", file=sys.stderr)
+        return resume.worker(interval=interval, timeout=timeout, on_resolved=on_resolved)
 
     def register(self, action: str, fn: Callable[..., Any], evidence: Optional[Callable[[Any], Any]] = None, with_context: bool = False) -> None:
         """Register a raw fn under its action name so a COLD process (one that never made the
@@ -395,6 +407,10 @@ class Guard:
 
         if action and mode == "durable":
             self.register(action, fn, evidence, with_context=with_context)
+        elif mode == "durable":
+
+
+            self._ensure_resume().register_unnamed(describe, fn, evidence, with_context=with_context)
 
         cfg = self.config
 
@@ -784,16 +800,36 @@ class Guard:
             return wrapped(*a, **k).value
         return best_effort
 
-    def approve(self, describe: Callable[..., ApprovalContext], **opts: Any) -> Callable[..., Any]:
+    def approve(self, describe: Callable[..., ApprovalContext], *, returns: str = "value", **opts: Any) -> Callable[..., Any]:
         """Decorator form — `@guard.approve(describe)` directly above the function.
 
         Python rebinds the decorated name in place at definition time, so unlike the JavaScript
-        wrap there is NO rename and NO call-site change: the function keeps its name, its
-        signature and its docstring, and every existing caller and tool registration keeps
-        working untouched. JS has no equivalent for plain functions, which is the entire reason
+        wrap there is NO rename: the function keeps its name, its signature and its docstring,
+        and tool registrations keep working. Callers get the function's OWN value, as a Python
+        decorator conventionally does (since 0.23.0). `returns="execution"` returns what `protect`
+        returns instead, a ProtectedExecution (`.value`, `.decision_id`, `.confirmation`); any
+        other `returns` raises TypeError here, at decoration. Nothing Decidio recorded is hidden:
+        `protect` already prints when the report was not recorded or the execution not confirmed,
+        and `with_context=True` still hands the function its decision id as `idempotency_key`
+        for a safe retry. JS has no equivalent for plain functions, which is the entire reason
         the TypeScript form costs a rename."""
+        if returns not in ("value", "execution"):
+            raise TypeError(f'guard.approve: returns must be "value" or "execution", got {returns!r}')
+
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-            return self.protect(fn, describe, **opts)
+            wrapped = self.protect(fn, describe, **opts)
+            if returns == "execution":
+                return wrapped
+            if inspect.iscoroutinefunction(wrapped):
+                @functools.wraps(fn)
+                async def approved_async(*a: Any, **k: Any) -> Any:
+                    return (await wrapped(*a, **k)).value
+                return approved_async
+
+            @functools.wraps(fn)
+            def approved(*a: Any, **k: Any) -> Any:
+                return wrapped(*a, **k).value
+            return approved
         return decorator
 
 
@@ -811,6 +847,6 @@ def protect_best_effort(fn: Callable[..., Any], describe: Callable[..., Approval
     return guard.protect_best_effort(fn, describe, **opts)
 
 
-def approve(describe: Callable[..., ApprovalContext], **opts: Any) -> Callable[..., Any]:
+def approve(describe: Callable[..., ApprovalContext], *, returns: str = "value", **opts: Any) -> Callable[..., Any]:
     """Module-level decorator over the singleton: `from decidio import approve`."""
-    return guard.approve(describe, **opts)
+    return guard.approve(describe, returns=returns, **opts)

@@ -1,6 +1,6 @@
 import { withApproval, type GuardConfig, type ApprovalContext, type ProtectedExecution } from "./index.js";
 import { createDecidioResume, FilePendingStore, type ResumeController, type ResumeOutcome } from "./resume.js";
-import { join } from "node:path";
+import { join, resolve as pathResolve } from "node:path";
 
 export interface GuardFacadeConfig {
   apiUrl: string;
@@ -65,6 +65,9 @@ export interface ProtectOptions {
 
 export class Guard {
   private _resume?: ResumeController;
+  /** The directory of the file store THIS guard built, and whether the worker has said where it is. */
+  private _ownStoreDir?: string;
+  private _storeWarned = false;
   constructor(public config: GuardFacadeConfig, resume?: ResumeController) {
     this._resume = resume;
   }
@@ -77,7 +80,7 @@ export class Guard {
   get resume(): ResumeController { return this.ensureResume(); }
   /** Kept writable: hosts that construct their own controller (custom store, injected fetch)
    *  assign it here, and `new Guard(cfg, controller)` must stay equivalent to that assignment. */
-  set resume(r: ResumeController) { this._resume = r; }
+  set resume(r: ResumeController) { this._resume = r; this._ownStoreDir = undefined; }
 
   static fromEnv(): Guard {
     return new Guard({
@@ -108,16 +111,22 @@ export class Guard {
    *  any parked approval — so a suspended action survives a process restart. One line at startup.
    *  Production may swap this for the webhook (resumeUrl); the suspend/resume shape is identical. */
   worker(opts?: { intervalMs?: number; timeoutMs?: number; onResolved?: (o: ResumeOutcome) => void }) {
-    return this.ensureResume().worker(opts);
+    const resume = this.ensureResume();
+    if (this._ownStoreDir && !this._storeWarned) {
+      this._storeWarned = true;
+      console.warn(`[decidio] worker: parked requests live in ${pathResolve(this._ownStoreDir)} on this machine's disk - a redeploy or fresh container that does not keep it loses them. Keep it on persistent storage (DECIDIO_PENDING_DIR), or build the controller with createDecidioResume({ store }) on a shared PendingStore.`);
+    }
+    return resume.worker(opts);
   }
 
   private ensureResume(): ResumeController {
     this.assertConfigured();
     if (!this._resume) {
       const c = this.config;
+      this._ownStoreDir = c.pendingDir ?? ".decidio-pending";
       this._resume = createDecidioResume({
         apiUrl: c.apiUrl, apiToken: c.apiToken, webhookSecret: c.webhookSecret,
-        resumeUrl: c.resumeUrl, store: new FilePendingStore(c.pendingDir ?? ".decidio-pending"),
+        resumeUrl: c.resumeUrl, store: new FilePendingStore(this._ownStoreDir),
         agentId: c.agentId, agentKey: c.agentKey, agentDid: c.agentDid, workspaceId: c.workspaceId,
         fetchImpl: c.fetchImpl,
       });
@@ -167,6 +176,7 @@ export class Guard {
     }
     const resume = this.ensureResume();
     if (opts?.action) resume.register(opts.action, fn as (...a: any[]) => Promise<any>, opts?.evidence as ((r: any) => unknown) | undefined, opts?.withContext);
+    else resume.registerUnnamed(describe as (...a: any[]) => ApprovalContext, fn as (...a: any[]) => Promise<any>, opts?.evidence as ((r: any) => unknown) | undefined, opts?.withContext);
     return withApproval(fn, describe, { ...base, resumeUrl: c.resumeUrl, resume }, { ...(opts?.evidence ? { evidence: opts.evidence as (r: R) => unknown } : {}), ...(opts?.withContext ? { withContext: true } : {}), ...(opts?.requestKey ? { requestKey: opts.requestKey as (...a: A) => string } : {}) });
   }
 

@@ -17,7 +17,7 @@ class DecidioBlocked(DecidioError):
 
     ``reason`` is Decidio's own: with no policy in force it reads "No policy is in force in this
     workspace, so Decidio blocks every agent request. The workspace owner switches on a rule in
-    Rules." Otherwise "blocked by policy"."""
+    Policies." Otherwise "blocked by policy"."""
 
     def __init__(self, reason: str, decision_id: str):
         super().__init__(f"Decidio blocked the action: {reason}")
@@ -101,9 +101,11 @@ class DecidioSuspended(DecidioError):
     process may exit and resume later. NOT a failure — catch it and return/stop."""
 
     def __init__(self, decision_id: str, action: str):
+
         super().__init__(
             f'Decidio suspended "{action}" for async approval (decision {decision_id}). '
-            "It will resume when a human approves."
+            "It is parked in this agent's pending store (.decidio-pending/ on local disk by default) and resumes when a human "
+            "approves and a worker or webhook runs against that same store - a redeploy that loses the store loses the request."
         )
         self.decision_id = decision_id
         self.action = action
@@ -195,11 +197,15 @@ class DecidioHttpError(DecidioError):
     422 all advertised themselves as safe to retry, and a caller branching on `retryable` would
     loop forever on a request the server will never accept."""
 
-    def __init__(self, status: int, endpoint: str, body=None):
+    def __init__(self, status: int, endpoint: str, body=None, tokenless: bool = False):
+
         credential = status in (401, 403)
         retryable = (not credential) and (status in (408, 429) or (status >= 500 and status != 501))
         _code = body.get("code") if isinstance(body, dict) else None
-        if credential:
+        if credential and tokenless:
+            head = (" - no agent token is set (DECIDIO_API_TOKEN), so there was no credential to accept. Mint one: "
+                    "python -m decidio init <agent-name>, then restart this process.")
+        elif credential:
             head = (" - the credential was rejected. The agent token may have expired or been revoked "
                     "(re-running init for the same agent revokes the previous one). Mint a fresh one: "
                     "python -m decidio init <agent-name>, then restart this process.")

@@ -150,8 +150,8 @@ requester is the key holder's own agent, so check `requesterDid`, and count it o
 for you yet; derive them as above.
 
 `verifyCheckEntry`, `verifyCheckComplete` and `verifyBoundRequest` are in this TypeScript package
-only; the Python verifier doesn't have them yet.
+only; the Python verifier (`decidio-verify`) doesn't have them yet.
 
 ## Parity
-A Python verifier ships in `decidio[verify]` (`python -m decidio.verify`). Both verifiers accept the **same** real Decidio seals — proven in the cross-language conformance suite. Zero dependencies beyond `node:crypto` (TS) / `cryptography` (Python).
+The Python verifier is its own package, [`decidio-verify`](https://pypi.org/project/decidio-verify/) on PyPI (`pip install decidio-verify`, then `decidio-verify receipt.json`), also Apache-2.0; the Python SDK depends on it. Both verifiers give the **same** verdict on the same receipt, which is tested on every change. Zero dependencies beyond `node:crypto` (TS) / `cryptography` (Python).
 

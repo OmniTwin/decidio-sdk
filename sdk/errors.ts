@@ -27,13 +27,16 @@ function serverSaid(body: unknown): string | null {
 
 export class DecidioHttpError extends Error {
   readonly retryable: boolean;
-  constructor(public status: number, public endpoint: string, public body?: unknown) {
+  /** `tokenless` (0.23.0): the call carried no agent token, so a 401/403 says that - not that a token expired. */
+  constructor(public status: number, public endpoint: string, public body?: unknown, tokenless = false) {
     const credential = status === 401 || status === 403;
     const retryable = !credential && RETRYABLE_STATUS(status);
     const code = typeof (body as { code?: unknown } | null)?.code === "string" ? (body as { code: string }).code : undefined;
     super(
       `[decidio] ${endpoint} refused this call (HTTP ${status})` +
-      (credential
+      (credential && tokenless
+        ? ` — no agent token is set (DECIDIO_API_TOKEN), so there was no credential to accept. Mint one: npx @decidio/sdk init <agent-name>, then restart this process.`
+        : credential
         ? ` — the credential was rejected. The agent token may have expired or been revoked (re-running \`init\` for the same agent revokes the previous one). Mint a fresh one: npx @decidio/sdk init <agent-name>, then restart this process.`
         : status === 402
           ? ` — your workspace's plan doesn't cover this. It isn't a sign-in problem: signing in again won't change it.${serverSaid(body) ? ` Decidio says: ${serverSaid(body)}` : ""}`

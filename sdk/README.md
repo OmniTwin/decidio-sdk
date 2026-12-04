@@ -131,8 +131,8 @@ node --env-file=.env quickstart.mjs
 Nothing executes without either a named policy rule or a person. **In a new workspace with no
 rule switched on, Decidio blocks every agent request** and says why: the `DecidioBlockedError`
 reads "Decidio blocked the action: No policy is in force in this workspace, so Decidio blocks
-every agent request. The workspace owner switches on a rule in Rules." Every new workspace has a
-ready-made spending rule, switched off: its owner sets its amounts and switches it on in Rules (or
+every agent request. The workspace owner switches on a rule in Policies." Every new workspace has a
+ready-made spending rule, switched off: its owner sets its amounts and switches it on in Policies (or
 in the guided setup). With a rule in force, a request no auto-approve rule covers is **routed to a
 person** — distinct from a policy **block**, which refuses the action outright; no human can
 approve a blocked request. Policy `proceed` rules — named auto-approve for requests carrying the
@@ -270,7 +270,11 @@ stores none of your downstream payload) and throws `DecidioSuspendedError`. The 
 exit. **The parked payload is plaintext on the agent's disk:** the full call arguments and their
 signature sit in `.decidio-pending/` until the decision resolves — owner-only permissions where the
 OS supports it, gitignored by `init`, but not encrypted. Treat that directory as you treat the `.env`
-beside it; a custom `PendingStore` can encrypt at rest. Two ways the parked action resumes when a
+beside it; a custom `PendingStore` can encrypt at rest. **The parked request lives only in that store:** a
+redeploy or a fresh container that doesn't keep the directory loses every request parked there, and
+nothing re-asks for it. Keep it on persistent storage (`DECIDIO_PENDING_DIR`), or build the controller
+with `createDecidioResume({ store })` on a shared `PendingStore`; `guard.worker()` names the directory in
+one line when it starts. Two ways the parked action resumes when a
 human decides:
 
 **The worker (self-serve — start here).** No inbound URL, no shared secrets, and it resumes work
@@ -332,8 +336,10 @@ executed, so without a second submission there is nothing left to approve.
 **If you can't declare the name at wrap time** (a dynamic
 `describe`), register the raw function explicitly at startup instead —
 `guard.register("payInvoice", payInvoiceRaw)` — before calling `guard.worker()`. Without one of
-those two, a cold worker has an empty registry and reports `no_handler` (the parked action is
-kept, not lost, and the message names the exact fix).
+those, a cold worker finds a wrapper made without `{ action }` by running its `describe` on the
+parked arguments, and runs it only when exactly one wrapper answers that request's action, amount and
+scope. Otherwise it reports `no_handler` once per decision (the parked action stays in the store, and
+the message names the exact fix).
 
 **The signed webhook (operator deployments).** Decidio POSTs a signed wake-up to your agent's
 `resumeUrl`; the handler verifies the HMAC signature fail-closed, asks Decidio for the decision, and
@@ -599,8 +605,8 @@ the store refuses to pick one.
 
 **Custom stores.** The `PendingStore` contract has said since 0.2.0 that every method must be atomic
 against concurrent callers. The shipped file store did not honor that until now; a custom store must.
-The deterministic two-process schedules that proved the defect live in the Decidio source
-repository's conformance suite (not part of this package): a denial landing while an invoker is
+The deterministic two-process schedules that proved the defect are part of Decidio's own tests
+and are not shipped with this package: a denial landing while an invoker is
 paused between validating and publishing; two conflicting settlements from one head; and a denier
 paused while the approver publishes four revisions past it. A store that cannot pass those schedules
 is not atomic, whatever its methods say.
@@ -727,7 +733,65 @@ that fits every other confirm error.
   `authorizeInterruptions` and returns `confirmationSupported: false`. The OpenAI runtime executes
   the tool itself, so this SDK never sees the return value and has nothing to attest — and an
   ABSENT confirmation must not look like a failed one. The old name remains as a deprecated alias.
-- **Python twin:** `pip install decidio` exposes the identical `guard.protect` (plus the `@guard.approve` decorator, adapters, and the offline verifier); a conformance suite asserts both languages emit an identical request + receipt.
+- **Python twin:** `pip install decidio` exposes the identical `guard.protect` (plus the `@guard.approve` decorator, adapters, and the offline verifier); both languages emit an identical request + receipt, and we test that they do.
+
+## Coding agents
+
+Decidio holds a coding agent's destructive commands (recursive deletes, force-push, hard reset, `DROP`/`TRUNCATE`/`DELETE FROM`,
+infrastructure and container deletes, package publishing, `curl | sh`, disk wipes, turning Decidio off) until a person says
+yes on their phone, Slack, Teams or the web. Each yes runs that exact command once.
+
+| Host | Status | How to connect |
+|---|---|---|
+| Claude Code | Available | `npx @decidio/sdk connect` |
+| Codex (CLI and Desktop, on your computer) | Available (0.23.0+) | `npx @decidio/sdk connect --host codex`, or a plain `connect` run inside Codex |
+| Cursor (its agent CLI and the desktop app, now called Grok Build) | Available (0.23.0+) | `npx @decidio/sdk connect --host cursor` |
+
+**Claude Code.** `connect` pairs the computer and installs Decidio's hook; the CLI section below has the details (`hook install`,
+`hook lock`, `hook managed-settings`). A held command waits for 5 s, then is refused with its decision number; Claude waits in the
+background and retries exactly the same command once it is approved.
+- An administrator locks Decidio for Claude Code on macOS and Linux with `cd / && sudo -H npx @decidio/sdk hook lock`. On Windows,
+  `hook lock --print` gives the Windows document for device management (the `Settings` value under
+  `HKLM\SOFTWARE\Policies\ClaudeCode`), with the SDK installed under `C:\Program Files\Decidio`; native Windows has no sandbox.
+- `connect` and `doctor` show the computer's protection score, Weak to Strong, with the one next step.
+
+**Codex.**
+- `connect --host codex` writes Decidio's hook into `~/.codex/hooks.json`. Codex runs it only after you approve it once in
+  Codex → Settings → Hooks. The hook line never changes between Decidio versions, so you approve it once.
+- Inside a Codex session, a plain `connect` connects Codex and says so. Codex's sandbox has no network access, so Codex asks you
+  to approve running `connect` outside it (or run it yourself in a terminal).
+- Codex runs a command when a hook crashes, hangs or answers in a shape it doesn't know, so Decidio's line runs a launcher that
+  turns any of those into a refusal.
+- Codex's requests are filed under their own Codex agent; Codex asks you to pair once.
+- When a command is held, Codex waits 10 seconds and retries exactly the same command, up to 4 times, so an approval in the first
+  minute is picked up by itself. After that, tell Codex once it's decided and it retries. A refused request stays refused.
+- An administrator locks Decidio for Codex on Linux with `cd / && sudo -H npx @decidio/sdk hook lock --host codex` (it merges
+  Decidio's hooks into `/etc/codex/requirements.toml`, and refuses a file that already sets features or hooks). On macOS and
+  Windows, `hook lock --host codex --print` gives the block for device management.
+- A command that changes Codex's `hooks.json` or `config.toml`, or Decidio's launcher, waits for a person, however it is written
+  (`apply_patch` included). Reading them still runs.
+- Codex in the cloud isn't held: its tasks don't run a hook a person installs, so `connect --host codex` there says so and points
+  to Decidio's MCP tools.
+
+**Cursor.**
+- `connect --host cursor` writes Decidio's hook into `~/.cursor/hooks.json`, for Cursor's agent CLI (`agent`) and its desktop app
+  (now called Grok Build). Cursor reads the file at once: there is no restart and no approval step.
+- The hook runs before every tool call (`preToolUse`), so it holds shell commands and file writes. Cursor's "Run Everything" mode
+  still runs it.
+- The hook is written with `failClosed`, and its line runs a launcher, so a crash, a hang, a missing guard or an answer in another
+  shape refuses the command.
+- Cursor's requests are filed under their own Cursor agent; Cursor asks you to pair once. The email Cursor puts in its hook input
+  is never sent to Decidio or used to decide who approves.
+- A held command waits for 5 s, then is refused with its decision number; the agent waits in the background and retries exactly
+  the same command once it is approved.
+- An administrator locks Decidio for Cursor on Linux with `cd / && sudo -H npx @decidio/sdk hook lock --host cursor` (it merges
+  Decidio's handlers into `/etc/cursor/hooks.json`). On macOS and Windows, `hook lock --host cursor --print` gives the handlers for
+  device management (Cursor reads `/Library/Application Support/Cursor/hooks.json` and `C:\ProgramData\Cursor\hooks.json`). After a
+  lock, run `connect --host cursor` once as each person on the computer: it removes Decidio's own user-level hook, which would
+  otherwise ask twice.
+- A command or edit that changes `~/.cursor/hooks.json`, Cursor's administrator `hooks.json` or Decidio's launcher waits for a
+  person. Reading them still runs.
+- MCP tool calls in Cursor aren't held yet, and Cursor's cloud agents aren't held from your computer.
 
 ## CLI
 
@@ -754,7 +818,7 @@ that fits every other confirm error.
 - `dev [--target URL] [--port N]` — local relay for the resume webhook (operator setups)
 - `github init | request | verify | lockdown` — Decidio's GitHub deploy approvals. `init` writes the two workflow files in a checkout; `request` and `verify` run inside a GitHub Actions job (its own OIDC token, no repository secret). `lockdown [--dry-run | --yes --plan <id>] [--codeowners "@org/team"] [--without-review-rule]`, run by the workspace owner in the bound repository's checkout, reads the three lock-down settings, prints a plan with its id and changes nothing until you say yes; then it sets them in GitHub, adds CODEOWNERS lines to the checkout for you to commit, and reports to Decidio what GitHub shows afterwards. Every GitHub call goes through GitHub's own CLI (`gh`), so Decidio never sees your GitHub sign-in; it never touches a secret's value, never commits and never pushes. The "reviewed changes" rule it adds has no bypass, admins included; `--without-review-rule` leaves it out (a team of one, who can't approve their own pull request). An admin who must merge alone switches the rule off in GitHub, merges and switches it back on - the deploy that ships the change says it merged without an approving review. Until it has been tried on a real repository, applying needs `DECIDIO_GITHUB_LOCKDOWN_APPLY=1`; `--dry-run` works without it.
 - `hook install [--project] [--approver <email>]` / `hook rules` / `hook wait <id>` / `hook justify <id> "<why>"` — the Claude Code hook (0.8.0; widened in 0.9.0). `install` writes PreToolUse/PostToolUse hooks into `.claude/settings.local.json` (`--project`: `settings.json`): the shell calls, plus Write/Edit/MultiEdit on Claude Code's own settings and the Decidio plugin (the `decidio-guard` category: a change that takes Decidio's check away needs a person). A shell write that reaches those files through a link, or the settings through a hard link, is asked about the same way, with the real file on the card (Claude's file tools get the same check when Claude Code starts the hook for them, which it does by the path's spelling); so is a link made over one or to one (`ln`, `link`, `cp -l`/`-s`, `mklink`), and a recursive delete through a linked folder names where it leads. The pretool hook fails closed (`onFailure: block`, a hold capped under its 150 s timeout). It holds a command waiting for a person for 5 s (`DECIDIO_HOOK_HOLD_MS`), then refuses it with who approves it, where, and its D-number; Claude runs `hook wait <id>` in the background and retries the same command once it's approved. `hook rules` lists what is gated, including the files a command runs that are followed one level, and the recipes behind `make`, `just` and `npm`/`pnpm`/`yarn`/`bun` scripts, up to three files deep; in a followed file, a plain delete of build output inside the project (`dist`, `build`, `node_modules` and the like) doesn't ask when nothing before it changes folder or runs other code, while typing it does. For a gated call the hook sends Decidio the command (secrets redacted), its directory, category, subject and any matched script line; the permission mode; the repository, branch and commit; and the user's last prompt in the session (with the one before it when the last is under 40 characters; at most 1,000 characters each, secrets redacted) - shown to people allowed to read the request, never on Slack or Teams. `DECIDIO_HOOK_SHARE_PROMPT=0` leaves the prompt out. A held command never goes ahead on a workspace policy alone (an amount rule such as "agents may spend up to $50,000" doesn't approve it; a policy can still block it): a person approves it, or an active emergency grant an executive approved covers it, and then Claude Code's own permission check still decides; a person's approval of the exact call allows it once.
-- `hook lock [--strict] [--print]` / `hook unlock` — run as `cd / && sudo npx @decidio/sdk hook lock`: lock Decidio on a computer (macOS, Linux; an administrator, as root). It installs this release root-owned and writes Claude Code's managed settings (the plugin's copy switched off, bypass mode disabled, Claude Code 2.1.295+), so Claude's file tools can't switch the hook off, replace it, or point it at another server, and a shell write to Claude Code's settings is asked about first. Connect the computer first, then run it once without sudo: it prints the exact sudo line with your workspace's key (check it on the Agents page); under sudo with no key, nothing is locked. Node and Claude Code must be installed system-wide too (the lock refuses a user-owned Node); restart Claude Code afterwards. Known gap: a shell command that rewrites a shell profile isn't asked about, and neither is a script the agent writes and runs; on Linux that can switch the hook off from its next session, and anywhere a profile can point `claude` at another, unlocked copy - `--strict`, recommended for security-conscious teams, closes it. `--strict` adds Claude Code's sandbox: the agent's shell commands can't write outside the project (shell profiles and Claude Code's settings included), can't read credential folders (`~/.aws`, `~/.ssh`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.pgpass`, Decidio's own folder), and reach only listed hosts without asking (package registries, github.com and gitlab.com to start, no production host among them; add yours to `sandbox.network.allowedDomains`) - another host goes through only when a person approves it or, in auto mode, Claude Code's classifier does. Claude's Read tool can't read those folders either (the lock adds Read deny rules, which Claude Code also applies to its search tools, Grep and Glob, as best it can), but Claude's WebFetch tool isn't held to the host list. On Linux (WSL2 included; WSL1 has no sandbox) the sandbox needs bubblewrap and socat, and on Ubuntu, when Claude Code reports AppArmor's restriction on user namespaces, the AppArmor profile for bubblewrap that Claude Code's sandboxing page gives: without them Claude Code won't start (the lock requires the sandbox; Claude Code before 2.1.310 starts and refuses each shell command instead). After a strict lock, the lock's own "Updates:" line keeps `--strict` - run it as printed, or the plain lock replaces the strict one. Under `--strict`, Decidio's own commands the agent runs in its shell (`npx @decidio/sdk hook wait`, `connect`, `doctor`) can't read Decidio's folder or reach Decidio's host, so they fail there - run them yourself in a terminal; Decidio's hook and connector run outside the sandbox and are unaffected. `--print` writes nothing and prints the document for device management or claude.ai's server-managed settings (which, like a device-management profile, outrank the lock's file). A cloud session (only server-managed settings reach it), or a user who can become root, isn't contained; native Windows can't be locked (`--print` there gives the document for device management). `hook unlock` removes the lock (the installed release stays).
+- `hook lock [--strict] [--print]` / `hook unlock` — run as `cd / && sudo -H npx @decidio/sdk hook lock`: lock Decidio on a computer (macOS, Linux; an administrator, as root). It installs this release root-owned and writes Claude Code's managed settings (the plugin's copy switched off, bypass mode disabled, Claude Code 2.1.295+), so Claude's file tools can't switch the hook off, replace it, or point it at another server, and a shell write to Claude Code's settings is asked about first. Connect the computer first, then run it once without sudo: it prints the exact sudo line with your workspace's key (check it on the Agents page); under sudo with no key, nothing is locked. Node and Claude Code must be installed system-wide too (the lock refuses a user-owned Node); restart Claude Code afterwards. Known gap: a shell command that rewrites a shell profile isn't asked about, and neither is a script the agent writes and runs; on Linux that can switch the hook off from its next session, and anywhere a profile can point `claude` at another, unlocked copy - `--strict`, recommended for security-conscious teams, closes it. `--strict` adds Claude Code's sandbox: the agent's shell commands can't write outside the project (shell profiles and Claude Code's settings included), can't read credential folders (`~/.aws`, `~/.ssh`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.pgpass`, Decidio's own folder), and reach only listed hosts without asking (package registries, github.com and gitlab.com to start, no production host among them; add yours to `sandbox.network.allowedDomains`) - another host goes through only when a person approves it or, in auto mode, Claude Code's classifier does. Claude's Read tool can't read those folders either (the lock adds Read deny rules, which Claude Code also applies to its search tools, Grep and Glob, as best it can), but Claude's WebFetch tool isn't held to the host list. On Linux (WSL2 included; WSL1 has no sandbox) the sandbox needs bubblewrap and socat, and on Ubuntu, when Claude Code reports AppArmor's restriction on user namespaces, the AppArmor profile for bubblewrap that Claude Code's sandboxing page gives: without them Claude Code won't start (the lock requires the sandbox; Claude Code before 2.1.310 starts and refuses each shell command instead). After a strict lock, the lock's own "Updates:" line keeps `--strict` - run it as printed, or the plain lock replaces the strict one. Under `--strict`, Decidio's own commands the agent runs in its shell (`npx @decidio/sdk hook wait`, `connect`, `doctor`) can't read Decidio's folder or reach Decidio's host, so they fail there - run them yourself in a terminal; Decidio's hook and connector run outside the sandbox and are unaffected. `--print` writes nothing and prints the document for device management or claude.ai's server-managed settings (which, like a device-management profile, outrank the lock's file). Claude Code reads only ONE managed source - claude.ai's server-managed settings, else a device-management profile (macOS: the `com.anthropic.claudecode` profile; Windows: the `Settings` value under `HKLM\SOFTWARE\Policies\ClaudeCode`), else the managed files - so where a macOS profile for Claude Code outranks the managed-settings folder the lock refuses (its file would never be read) and says to put `--print`'s document in that profile. A cloud session (only server-managed settings reach it), or a user who can become root, isn't contained. Native Windows isn't locked by this command: `--print` there gives the Windows document (node.exe in exec form, Node's start-up variables pinned empty, PowerShell profiles denied to Claude's file tools) and the three things it needs - the SDK installed from an administrator prompt under `C:\Program Files\Decidio` (never ProgramData, which people can add files to), Node for all users, and the document delivered through HKLM (Intune or Group Policy), server-managed settings, or `C:\Program Files\ClaudeCode\managed-settings.d`; it is managed, not contained (no sandbox; `--strict` is refused there - run Claude Code in WSL2 with `wslInheritsWindowsSettings` for it). Locks written by an SDK before 0.23.0 didn't disable bypass mode (Claude Code reads that key under `permissions`): re-run the lock, or re-deploy `--print`'s document. **Protection score**: `connect` and `doctor` say how hard Decidio is to switch off on this computer - Weak (trial, or outranked: a lock that never runs), Fair (locked), Good (locked, and Claude Code itself the administrator's install), Strong (and the sandbox, or the lock delivered by device management) - with the one next step; on macOS and Linux `doctor` offers to run the lock (shown, asked, run with sudo only on a yes). A trial computer's session start says it once a week, an outranked one every session; the Agents page shows each computer's score from its sessions' reports. `hook unlock` removes the lock (the installed release stays). `connect` offers it first: right after a computer connects, a person at their own terminal is shown this command and asked (sudo then asks an administrator's password); an agent's run, Windows, or a no gets "Trial mode on this computer" with the command instead. An agent's shell change to the lock's files (sudo or not) is held for a person's approval.
 
 The CLI's stream contract: **stdout carries results only** (safe to pipe — `--json` output is
 pure JSON); errors, usage shown on *error* paths, and the per-run target-host announcement go
@@ -803,7 +867,7 @@ never npx.
 - `DecidioTimeoutError` — (blocking mode only) no human decided within `pollTimeoutMs` (default 10 min); nothing executed locally. Since 0.6.4 the SDK's last act before throwing is to tell Decidio it gave up, so the request is closed as **withdrawn** (it leaves the queue; a later approval does nothing) — `error.withdrawn` is `true` when that landed and `false` when the call failed and the request may still be open. Withdrawing needs the bound agent token and the signing key `init` writes (an unbound or unsigned caller cannot withdraw anything — it just gets `withdrawn:false`). If a human decided in the last poll window, the SDK honours that decision instead: the action runs as approved, or `DecidioRejectedError` is thrown. The durable path never withdraws: its parked action is what a later approval resumes. Since 0.12.0 a request that may be shared is never withdrawn: after an `idempotentReplay` or `openTwin` answer, or a 409 `SHARED_REQUEST`, `error.shared` is `true` and a person still decides it.
 - `DecidioRateLimitError` — the workspace's governed-action limit was hit; carries the server's `limit` / `remaining` / `resetAt`.
 - `DecidioHttpError` — the gate refused the call. Carries `status`, `endpoint`, the parsed `body`,
-  and **`retryable`** — the field to branch on. A 401/403 is terminal (the agent token expired, or
+  and **`retryable`** — the field to branch on. A 401/403 is terminal (no agent token is set, the token expired, or
   someone re-ran `init` for that agent and revoked it): retrying cannot help, so the message names
   the fix. Anything else is transient: the SDK already retried the authorize with the same request key
   (0.12.0) - a request still waiting is answered with the one already waiting - and retrying is safe: it

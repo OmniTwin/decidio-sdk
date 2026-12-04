@@ -16,7 +16,7 @@ const CONFIRMING: readonly string[] = ["sensor_observed", "application_confirmed
  *  tombstone that kept only the tier can still answer the question honestly (retest V030-07). */
 export function tierConfirms(tier: string | undefined | null): boolean { return typeof tier === "string" && CONFIRMING.includes(tier); }
 /** The tier a `reported` tombstone records. The server caps a confirming tier whose proof failed to
- *  `execution_unconfirmed` (apps/api agent-confirm.ts, lint-locked CONFIRM-TRUTH), so a body that
+ *  `execution_unconfirmed`, so a body that
  *  says otherwise is one the current server cannot emit; the tombstone applies the same rule, so
  *  reconfirm() - which derives from the tier - can never answer "confirmed" where resolve() answered
  *  "not confirmed" over the same record. Every other tier is stored verbatim. */

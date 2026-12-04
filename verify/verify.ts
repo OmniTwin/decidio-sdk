@@ -576,27 +576,17 @@ function findDuplicateKey(text: string): string | null {
 }
 
 
-/** The ONE verifier CLI implementation — used by the decidio-verify bin today, and by
- *  `npx @decidio/sdk verify` once its dependency floor reaches a version exporting this (the sdk
- *  currently carries a strict-parse copy against the published verifier at the SAME version (the sdk
- *  pins it exactly at release time), locked to identical
- *  refusal semantics by the conformance runner's third door; follow-up: bump the sdk's dep floor
- *  after this publishes and delete the copy — equivalent-path rule). Returns lines + verdict. */
 /** An issuer a Decidio verifier trusts with no --issuer. */
-/** `host` is the address the release workflow checks the DID against (`https://<host>/api/did`) - the deployment's own
- *  onrender origin, which never moves. `alsoAt` lists the deployment's other public API addresses (custom domains); the
- *  sdk's grant and pause check matches them too, but the release never checks them live, because a custom domain can
- *  move between deployments (mcp.decidioai.com is staging's until the cutover window, production's after it). */
+/** `host` is the deployment's own address, where it publishes this DID (`https://<host>/api/did`). `alsoAt` lists its
+ *  other public API addresses (custom domains), which can move between deployments. */
 export interface KnownIssuer { readonly did: string; readonly host: string; readonly label: string; readonly alsoAt?: readonly string[] }
-/** THE BUILT-IN TRUST ANCHORS. A receipt names its own issuer, so pinning to that field
- *  is circular - any key can sign a file that names itself - and until now the only alternative was asking every
- *  reader to paste a DID. These are the issuers every CLI door trusts out of the box: Decidio's own deployments, each of
- *  which publishes its DID at https://<host>/api/did - staging (the lab) and production. Staging stays first: an entry's position means nothing
- *  to the verifier, which picks by the receipt's DID among these and nothing else. ONE list for every door of this package and of
- *  @decidio/sdk; the Python twin (decidio/verify.py KNOWN_ISSUERS) carries the same entries, and the three-door
- *  conformance gate fails if the doors disagree. NEVER the verification kit's published SAMPLE issuer: its private key
- *  is public on purpose, so trusting it by default would verify any forgery signed with it. A self-hosted deployment
- *  is not listed by design - its DID is pinned with --issuer (or remembered by the sdk at sign-in). */
+/** THE BUILT-IN TRUST ANCHORS. A receipt names its own issuer, so pinning to that field is circular - any key can sign
+ *  a file that names itself. These are the issuers the CLI trusts with no --issuer: Decidio's own deployments, each of
+ *  which publishes its DID at https://<host>/api/did - staging (the lab) and production. An entry's position means
+ *  nothing: the verifier picks by the receipt's DID among these and nothing else. The Python verifier (`decidio-verify`
+ *  on PyPI) and @decidio/sdk carry the same list. Never the verification kit's published SAMPLE issuer: its private key
+ *  is public on purpose, so trusting it would verify any forgery signed with it. A self-hosted deployment is not listed -
+ *  pin its DID with --issuer. */
 export const KNOWN_ISSUERS: readonly KnownIssuer[] = Object.freeze([
   Object.freeze({ did: "did:key:z6MkmLGeR5NjJ87a1yU5ygqju49CtnUrt38esqM54Y9tXnKq", host: "decidio-api.onrender.com", label: "Decidio staging lab", alsoAt: Object.freeze(["mcp-staging.decidioai.com"]) }),
   Object.freeze({ did: "did:key:z6MkpBwpAT98VAqg2UpiSGJZieg7DGQpoNkdioDUEo4kQXnJ", host: "decidio-prod-api.onrender.com", label: "Decidio production", alsoAt: Object.freeze(["mcp.decidioai.com", "api.decidioai.com"]) }),
@@ -604,7 +594,7 @@ export const KNOWN_ISSUERS: readonly KnownIssuer[] = Object.freeze([
 /** No --issuer given: the built-in anchor these receipts select, or why none applies. The receipts' own `issuer` fields
  *  only CHOOSE among `known` - a claim can never add an anchor - and every receipt is then verified against the chosen
  *  DID exactly as with --issuer, so a file naming a built-in DID without holding its key still fails on the signature.
- *  Files that do not parse are left to runVerify, which names them. `known` is a parameter for the smokes only. */
+ *  Files that do not parse are left to runVerify, which names them. `known` defaults to KNOWN_ISSUERS. */
 export function builtInAnchor(files: string[], readFile: (f: string) => string, known: readonly KnownIssuer[] = KNOWN_ISSUERS): { anchor: KnownIssuer } | { refusal: string } {
   const claimed = new Set<string>();
   for (const f of files) {
@@ -618,11 +608,10 @@ export function builtInAnchor(files: string[], readFile: (f: string) => string, 
   const anchor = known.find((k) => claimed.has(k.did)) ?? known[0];
   return anchor ? { anchor } : { refusal: "no built-in issuer is configured" };
 }
-/** The refusal every CLI door prints when no trust anchor applies (0.5.0: an unpinned VALID exited 0 for a receipt
- *  anyone could have forged, and scripts trust exit status; 3A: the built-in anchors are tried first, so this now
- *  fires for a receipt from an issuer this verifier does not know). `command` is the door's own spelling of itself, so
- *  the remedy is copy-pasteable where it is read; `why` says what was found. The LIBRARY keeps `verifyReceipt(vc)`
- *  unpinned-on-purpose: a caller reads `issuer` in the result; the CLIs are what scripts trust. */
+/** The refusal the CLI prints when no trust anchor applies: a receipt from an issuer this verifier does not know, with
+ *  no --issuer given (an unpinned VALID would prove only that the file agrees with itself, and scripts trust the exit
+ *  status). `command` is the CLI's own spelling of itself, so the remedy can be copied as printed; `why` says what was
+ *  found. The library's `verifyReceipt(vc)` stays unpinned when no issuer is passed: a caller reads `issuer` in the result. */
 export function pinRequiredMessage(command: string, why?: string): string {
   return [
     `✘ ${command} needs --issuer <did:key>${why ? ` here: ${why}` : ""} — without a pin, VALID only proves the file agrees with itself (any keyholder could have issued it).`,

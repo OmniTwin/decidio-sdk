@@ -38,7 +38,7 @@ CONFIRMING = ("sensor_observed", "application_confirmed", "independently_reconci
 
 def tombstone_tier(ev: Dict[str, Any]) -> str:
     """The tier a `reported` tombstone records. The server caps a confirming tier whose proof failed
-    to `execution_unconfirmed` (apps/api agent-confirm.ts, lint-locked), so a body that says otherwise
+    to `execution_unconfirmed`, so a body that says otherwise
     is one the current server cannot emit; the tombstone applies the same rule, so reconfirm() -
     which derives from the tier - can never answer "confirmed" where resolve() answered "not
     confirmed" over the same record (0.3.3). Every other tier is stored verbatim."""
@@ -67,9 +67,9 @@ def describe_tier_gap(captured_response: Any) -> str:
         okish = True if rid is not None else None
     missing = []
     if rid is None:
-        missing.append("a record id (`id`, `recordId` or `Id`)")
+        missing.append("record id (`id`, `recordId` or `Id`)")
     if okish is None or okish is False:
-        missing.append("a success flag (`success` or `ok`)")
+        missing.append("success flag (`success` or `ok`)")
     if not missing:
         return "the report was accepted but the gate recorded a weaker tier - check that this agent's registration and signing key still match (`python -m decidio doctor`)."
     return (

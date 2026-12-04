@@ -45,7 +45,7 @@ _re_sid = __import__("re").compile(r"S-1-[0-9-]+")
 def windows_principal() -> str:
     """The ACL principal for THIS process, resolved from the token SID rather than the login name.
 
-    Shared by every hardening site (F-009): the durable pending directory AND the `.env` the CLI
+    Shared by every hardening site: the durable pending directory AND the `.env` the CLI
     writes. `_write_secret_file` had its own weaker copy that granted `getpass.getuser()` - who
     logged IN, which is not always who is writing. A Windows service, a scheduled task or an
     impersonated thread has a different effective identity, and granting the wrong name while
@@ -1766,6 +1766,11 @@ class ResumeController:
 
 
         self._registry: Dict[str, dict] = {}
+
+        self._unnamed: List[dict] = []
+        self._unnamed_picked: Dict[str, dict] = {}
+
+        self._no_handler_warned: set = set()
         self._stop = False
 
     def _integrity_key(self) -> str:
@@ -1784,6 +1789,39 @@ class ResumeController:
             print(f'[decidio] action "{action}" is being registered again with a DIFFERENT evidence mapper - the latest one wins, and a resumed decision\'s record would carry ITS output. Give each protected function its own action name.', file=sys.stderr)
         self._registry[action] = {"fn": fn, "evidence": evidence if evidence is not None else (prev or {}).get("evidence"),
                                   "with_context": with_context or bool((prev or {}).get("with_context"))}
+
+    def register_unnamed(self, describe: Callable[..., Any], fn: Callable[..., Any], evidence: Optional[Callable[[Any], Any]] = None, with_context: bool = False) -> None:
+        """Remember a wrapper made WITHOUT a declared action - `@guard.approve(describe)` with no
+        `action=`. A cold worker finds no fn under a parked entry's action, so it runs each such wrapper's describe() on the
+        parked (integrity-checked) arguments and takes the ONE whose answer is that entry's action, amount and scope - the
+        same answer that routed it. None or several: nothing runs (no_handler, as before). (TS twin: registerUnnamed.)"""
+        self._unnamed.append({"describe": describe, "fn": fn, "evidence": evidence, "with_context": with_context})
+
+    def _entry_for(self, action: str, decision_id: str) -> Optional[dict]:
+        """The registered fn for this action, else the unnamed wrapper matched for this one decision."""
+        return self._registry.get(action) or self._unnamed_picked.get(decision_id)
+
+    def _resolve_unnamed(self, pending: PendingAction) -> int:
+        """Register the ONE unnamed wrapper whose describe() answers this parked entry under its action; returns how many
+        matched (several run nothing - guessing would run a function nobody approved for these arguments)."""
+        from copy import deepcopy
+        hits: List[dict] = []
+        for w in self._unnamed:
+            if any(h["fn"] is w["fn"] for h in hits):
+                continue
+            try:
+                ctx = canonicalize(w["describe"](*deepcopy(pending.args), **deepcopy(pending.kwargs)), "describe(...)")
+            except Exception:
+                continue
+            if isinstance(ctx, dict) and ctx.get("action") == pending.action and ctx.get("amount") == pending.amount \
+                    and ctx.get("scope") == pending.scope:
+                hits.append(w)
+        if len(hits) == 1:
+
+
+            w = hits[0]
+            self._unnamed_picked[pending.decision_id] = {"fn": w["fn"], "evidence": w["evidence"], "with_context": w["with_context"]}
+        return len(hits)
 
     def _args_binding_bytes(self, p: PendingAction) -> bytes:
         from .signing import canonicalize
@@ -1955,16 +1993,22 @@ class ResumeController:
             return finish({"status": "no_handler", "decision_id": decision_id, "action": pending.action, "reason": "parked payload unsigned (expected a signature)"})
         if integrity == "unbound":
             print(f"[decidio] executing {decision_id} from an UNBOUND parked entry (this agent has no key material to bind or verify payloads) - its arguments cannot be integrity-checked. Run `python -m decidio init` to enable binding.", file=sys.stderr)
-        fn = (self._registry.get(pending.action) or {}).get("fn")
+        unnamed_hits = 0 if (self._registry.get(pending.action) or {}).get("fn") else self._resolve_unnamed(pending)
+        fn = (self._entry_for(pending.action, decision_id) or {}).get("fn")
         if fn is None:
 
 
-            print(f'[decidio] cannot resume {decision_id}: no function is registered for action "{pending.action}" in THIS process.', file=sys.stderr)
-            print(f'  A worker only re-executes actions registered where it runs. At startup, either declare the action on the wrapper:', file=sys.stderr)
-            print(f'      do_it = guard.protect(do_it_raw, describe, action="{pending.action}")', file=sys.stderr)
-            print(f'  or register the raw function directly:', file=sys.stderr)
-            print(f'      guard.register("{pending.action}", do_it_raw)', file=sys.stderr)
-            print(f'  then start the worker. The approved action stays parked until then - nothing is lost.', file=sys.stderr)
+            if decision_id not in self._no_handler_warned:
+                self._no_handler_warned.add(decision_id)
+                if unnamed_hits > 1:
+                    print(f'[decidio] cannot resume {decision_id}: {unnamed_hits} wrappers without a declared action all describe "{pending.action}" for these arguments - none is run.', file=sys.stderr)
+                else:
+                    print(f'[decidio] cannot resume {decision_id}: no function is registered for action "{pending.action}" in THIS process.', file=sys.stderr)
+                print(f'  A worker only re-executes actions registered where it runs. At startup, either declare the action on the wrapper:', file=sys.stderr)
+                print(f'      @guard.approve(describe, action="{pending.action}")   # or do_it = guard.protect(do_it_raw, describe, action="{pending.action}")', file=sys.stderr)
+                print(f'  or register the raw function directly:', file=sys.stderr)
+                print(f'      guard.register("{pending.action}", do_it_raw)', file=sys.stderr)
+                print(f'  then start the worker. The approved action stays parked in the store until then. (Shown once for each decision.)', file=sys.stderr)
             return finish({"status": "no_handler", "decision_id": decision_id, "action": pending.action,
                            "reason": f'no fn registered for action "{pending.action}" in this process - declare action= on protect(), or call guard.register("{pending.action}", fn) at startup'})
 
@@ -2105,7 +2149,7 @@ class ResumeController:
         try:
 
 
-            if (self._registry.get(pending.action) or {}).get("with_context"):
+            if (self._entry_for(pending.action, decision_id) or {}).get("with_context"):
                 result = fn(ExecutionContext(decision_id=decision_id, attempt_id=attempt_id,
                                              idempotency_key=decision_id), *pending.args, **pending.kwargs)
             else:
@@ -2158,7 +2202,7 @@ class ResumeController:
         try:
 
 
-            mapper = (self._registry.get(action) or {}).get("evidence") or self.evidence
+            mapper = (self._entry_for(action, decision_id) or {}).get("evidence") or self.evidence
             reported = canonicalize(mapper(result) if mapper else result, "evidence(result)")
         except Exception as e:
             reported, evidence_error = None, str(e)

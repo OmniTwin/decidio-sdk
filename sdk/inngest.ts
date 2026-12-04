@@ -20,7 +20,7 @@ export interface InngestClientLike {
   send(event: { name: string; data: Record<string, any> }): Promise<unknown>;
 }
 
-/** ONE RESULT SHAPE ACROSS EVERY DOOR (F-008), with the one field this door genuinely needs on
+/** ONE RESULT SHAPE ACROSS EVERY DOOR, with the one field this door genuinely needs on
  *  top of it. `status` stays because Inngest's durable path can legitimately end in `rejected` or
  *  `blocked` without ever calling your action — the other adapters signal that by throwing. What
  *  changed: the value is `value` (not `result`) so it reads the same as every other door, and

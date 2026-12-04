@@ -82,7 +82,7 @@ export interface ApprovalContext {
 
 /** Decidio blocked the action; fn never ran. `reason` is Decidio's own: with no policy in force in the workspace it reads
  *  "No policy is in force in this workspace, so Decidio blocks every agent request. The workspace owner switches on a rule in
- *  Rules." (the server's one reason for its deny-by-default); otherwise "blocked by policy". */
+ *  Policies." (the server's one reason for its deny-by-default); otherwise "blocked by policy". */
 export class DecidioBlockedError extends Error {
   constructor(public reason: string, public decisionId: string) {
     super(`Decidio blocked the action: ${reason}`);
@@ -231,7 +231,7 @@ async function post(cfg: GuardConfig, path: string, body: unknown): Promise<any>
   if (!res.ok) {
     const raw = await res.text().catch(() => "");
     let parsed: unknown = raw; try { parsed = raw ? JSON.parse(raw) : undefined; } catch { }
-    throw new DecidioHttpError(res.status, path, parsed);
+    throw new DecidioHttpError(res.status, path, parsed, !cfg.apiToken);
   }
   return res.json();
 }
@@ -262,7 +262,7 @@ export async function sendAuthorize(config: GuardConfig, first: Record<string, u
     if (!res.ok) {
       const raw = await res.text().catch(() => "");
       let parsed: unknown = raw; try { parsed = raw ? JSON.parse(raw) : undefined; } catch { }
-      throw new DecidioHttpError(res.status, "/agent/authorize", parsed);
+      throw new DecidioHttpError(res.status, "/agent/authorize", parsed, !config.apiToken);
     }
     return res.json();
   };
@@ -289,7 +289,7 @@ async function get(cfg: GuardConfig, path: string): Promise<any> {
   const res = await reach(f, cfg.apiUrl.replace(/\/$/, "") + path, `GET ${path}`, {
     headers: { ...(cfg.apiToken ? { authorization: `Bearer ${cfg.apiToken}` } : {}) },
   });
-  if (!res.ok) throw new DecidioHttpError(res.status, path);
+  if (!res.ok) throw new DecidioHttpError(res.status, path, undefined, !cfg.apiToken);
   return res.json();
 }
 

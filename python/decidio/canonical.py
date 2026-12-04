@@ -213,7 +213,7 @@ def canonicalize_args(args: Any, kwargs: Any = None) -> Tuple[list, dict]:
 
 def _sort_key(key: str) -> bytes:
     """UTF-16 code-unit collation, matching JavaScript's default string comparison (and
-    therefore ``Object.keys(o).sort()`` in canonical.ts / apps/api). Big-endian UTF-16 bytes
+    therefore ``Object.keys(o).sort()`` in the TypeScript SDK and the Decidio server). Big-endian UTF-16 bytes
     compare in exactly code-unit order, and Python treats a prefix as smaller, same as JS."""
     return key.encode("utf-16-be", "surrogatepass")
 
@@ -227,9 +227,9 @@ def _number(v: Any) -> str:
     "1e-07"), 1e-6 ("0.000001" vs "1e-06"). Every Python signature and digest routes through
     here, so a Python agent whose result contained such a number had its attestation silently
     refused by the server's re-hash. The correct ECMAScript algorithm lives in jcs._es_number
-    (with the §3.2.2.3 21/-6 exponent bounds) and jcs_smoke pins exactly these vectors — but
-    that module was only reachable from verify.py, so the green gate covered the copy that was
-    NOT on the signing path. One implementation, one gate."""
+    (with the §3.2.2.3 21/-6 exponent bounds), and its tests cover exactly these vectors, but
+    that module was only reachable from verify.py, so the tested copy was not the one on the
+    signing path. Now there is one implementation, tested once."""
     from .jcs import _es_number, _int_number
 
     if isinstance(v, bool):
@@ -247,7 +247,7 @@ def _number(v: Any) -> str:
 def canonical_json(value: Any) -> str:
     """RFC 8785-shaped canonical JSON of an already-canonical value - the exact bytes hashed
     for an execution report, byte-identical to canonicalJson()/canonicalize() in the TS SDK
-    and apps/api, so both languages produce the same digest and the same signature."""
+    and the Decidio server, so both languages produce the same digest and the same signature."""
     if value is None:
         return "null"
     if value is True:

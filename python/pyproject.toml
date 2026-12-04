@@ -1,6 +1,6 @@
 [project]
 name = "decidio"
-version = "0.22.0"
+version = "0.23.0"
 description = "One-line approval gate for AI-agent actions — the agent suspends for human approval and resumes, sealing a portable Authority Receipt the customer owns. Decidio gates + records; the agent executes its own action."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -17,7 +17,9 @@ classifiers = [
 # cryptography is a BASE dependency, not an extra (blind-review catch): the README's own
 # `pip install decidio` shipped a product whose quickstart and advertised built-in verifier both
 # crash without it. Everything else is stdlib; adapters add their own optional deps.
-dependencies = ["cryptography>=42"]
+# decidio-verify is the open receipt verifier (Apache-2.0), released with this package at the same version and pinned
+# exactly: decidio.verify and decidio.jcs are its modules.
+dependencies = ["cryptography>=42", "decidio-verify==0.23.0"]
 
 [project.urls]
 Homepage = "https://decidioai.com/developers/"
@@ -41,11 +43,8 @@ build-backend = "hatchling.build"
 packages = ["decidio"]
 
 [tool.hatch.build.targets.sdist]
-# Only the package + its papers. The root-level smokes/conformance scripts shell out to the
-# MONOREPO (npx tsx against apps/api) and cannot run from an installed sdist — shipping them
-# would be a broken promise, so they stay repo-only.
+# Only the package and its papers. The tests need the full source tree and cannot run from an
+# installed sdist, so they are not shipped.
 include = ["decidio", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "pyproject.toml"]
-# hatchling ALWAYS puts the package's .gitignore in the sdist (its build-from-sdist rules need it) and
-# `exclude` cannot remove it. It is therefore an APPROVED sdist member in
-# packages/publish-boundary/manifest.json - six ignore lines, not a disclosure; the check locks the
-# path and this tracked file is the content - and the boundary check fails the release on anything else.
+# hatchling always puts the package's .gitignore in the sdist (its build-from-sdist rules need it) and
+# `exclude` cannot remove it. It holds only ignore lines.

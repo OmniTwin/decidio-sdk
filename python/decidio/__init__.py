@@ -2,7 +2,7 @@
 
     from decidio import guard
     @guard.approve(lambda o: {"action": "createOpportunity", "amount": o["amount"]})
-    async def create_opp(o): ...        # no rename, no call-site change
+    async def create_opp(o): ...        # no rename; callers get the function's own value
 
     # or the wrap form, when you cannot decorate the definition:
     create_opp = guard.protect(create_opp_raw,
@@ -88,4 +88,4 @@ __all__ = [
     "check_approval", "approval_refusal", "claim_approval", "claim_refusal", "new_claim_key",
     "binding_material", "request_commitment", "idempotency_key", "invocation_request_key", "own_request_key", "committed_request_json",
 ]
-__version__ = "0.22.0"
+__version__ = "0.23.0"

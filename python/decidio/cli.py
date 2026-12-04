@@ -823,7 +823,7 @@ def _issuer_store_key(url: str) -> str:
     spelling) by the real host would let a planted store entry under such a spelling be trusted AS the real host - and TS,
     on `new URL().origin`, DID canonicalise these, so the two SDKs also disagreed. Now both accept only a bare http(s)://,
     an ASCII-label host or a bracketed real IP literal as an origin; anything else keys as its trimmed lowercased self,
-    which cannot equal a real origin and so is never mistaken for one. Both smokes run the same cases."""
+    which cannot equal a real origin and so is never mistaken for one. Both SDKs are tested on the same cases."""
     raw = url.strip()
     low = raw.rstrip("/").lower()
     m = _re_did.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]*)(?:[/?#]|\Z)", raw)
@@ -1549,7 +1549,7 @@ def cmd_doctor() -> int:
     except Exception as e:
         line(False, f"connectivity: cannot reach {API} — {e}")
     warn_note = f" ({warned} warning{'' if warned == 1 else 's'} above — working, worth a look)" if warned else ""
-    print(f"\ndoctor: all green — durable resume ready.{warn_note}" if ok else "\ndoctor: fix the ✘ items above.")
+    print(f"\ndoctor: all green.{warn_note}" if ok else "\ndoctor: fix the ✘ items above.")
     return 0 if ok else 1
 
 
@@ -2697,6 +2697,17 @@ def cmd_receipt(rid: Optional[str], json_mode: bool = False) -> int:
         if not bearer:
             _err("✘ downloading a receipt needs a workspace sign-in.")
             return 1
+        status, body = _api(f"/api/records/{rid}/verify", bearer=bearer)
+
+
+    if status == 404 and not bearer:
+        sess = _load_session()
+        signed_in = (os.environ.get("DECIDIO_SESSION_TOKEN") or "").strip() or (sess.get("token") if sess else None)
+        if not signed_in:
+            _err(f'✘ you\'re not signed in to Decidio in this terminal, so "{rid}" couldn\'t be looked up: receipts are read with a person\'s sign-in.')
+            _err("  Sign in with `python -m decidio login`, then run this again.")
+            return 1
+        bearer = signed_in
         status, body = _api(f"/api/records/{rid}/verify", bearer=bearer)
     if status == 404:
         _err(f'✘ no sealed record for "{rid}" in this workspace.')

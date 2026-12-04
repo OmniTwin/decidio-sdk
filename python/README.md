@@ -22,6 +22,14 @@ print(done.value)                              # your function's own return valu
 print(done.confirmation["evidence_tier"])      # e.g. "application_confirmed"
 # Only want the value? `guard.protect_best_effort(...)` returns it bare — but then "the report
 # was not recorded" becomes invisible again, which is the gap this shape exists to close.
+
+# Or decorate the definition you already have: nothing is renamed, and callers get the function's
+# own value, as a Python decorator does (since 0.23.0). The SDK still prints when the report was
+# not recorded; with_context=True hands the function its decision id for a safe retry.
+@guard.approve(lambda o: {"action": "createOpportunity", "amount": o["Amount"], "scope": "Opportunity"})
+def create_opp(o): ...
+create_opp({"Amount": 86_000})                 # your function's value; returns="execution" gives the
+                                               # ProtectedExecution above instead
 ```
 
 - **proceed** → runs immediately (auto-approved under a named, versioned policy rule), sealed.
@@ -69,8 +77,8 @@ human → approve with `python -m decidio approvals approve <id>` → your funct
 Nothing executes without either a named policy rule or a person. **In a new workspace with no
 rule switched on, Decidio blocks every agent request** and says why: `DecidioBlocked` carries
 Decidio's reason, "No policy is in force in this workspace, so Decidio blocks every agent request.
-The workspace owner switches on a rule in Rules." Every new workspace has a ready-made spending
-rule, switched off: its owner sets its amounts and switches it on in Rules (or in the guided setup).
+The workspace owner switches on a rule in Policies." Every new workspace has a ready-made spending
+rule, switched off: its owner sets its amounts and switches it on in Policies (or in the guided setup).
 With a rule in force, a request no auto-approve rule covers **routes to a person** — the product
 working, not a misconfiguration. (A **block** is different: a named block rule refuses the action
 outright — fail closed, no human involved.)
@@ -84,7 +92,12 @@ Without `mode="blocking"`, a routed action suspends: it parks its call args loca
 `DecidioSuspended`; the process may exit. **The parked payload is plaintext on the agent's disk:**
 the full call arguments and their signature sit in `.decidio-pending/` until the decision resolves —
 owner-only permissions where the OS supports it, gitignored by `init`, but not encrypted. Treat that
-directory as you treat the `.env` beside it; a custom `PendingStore` can encrypt at rest. **Self-serve transport — start here:**
+directory as you treat the `.env` beside it; a custom `PendingStore` can encrypt at rest. **The parked request lives only in
+that store:** a redeploy or a fresh container that doesn't keep the directory loses every request parked there, and nothing
+re-asks for it. Keep it on persistent storage (`DECIDIO_PENDING_DIR`), or build `ResumeController(store=...)` on a shared
+`PendingStore`; `guard.worker()` names the directory in one line when it starts. A cold worker finds
+`@guard.approve(describe)` even without `action=`: it runs `describe` on the parked arguments and runs the one wrapper whose
+answer is that request's action, amount and scope (none or several: `no_handler`, once per decision). **Self-serve transport — start here:**
 `guard.worker()` — a durable poll worker that re-executes parked actions on approval, exactly
 once. No inbound URL, no shared secrets; this is the transport for the hosted sandbox.
 
@@ -190,8 +203,8 @@ the store refuses to pick one.
 
 **Custom stores.** The `PendingStore` contract has said since 0.2.0 that every method must be atomic
 against concurrent callers. The shipped file store did not honor that until now; a custom store must.
-The deterministic two-process schedules that proved the defect live in the Decidio source
-repository's conformance suite (not part of this package): a denial landing while an invoker is
+The deterministic two-process schedules that proved the defect are part of Decidio's own tests
+and are not shipped with this package: a denial landing while an invoker is
 paused between validating and publishing; two conflicting settlements from one head; and a denier
 paused while the approver publishes four revisions past it. A store that cannot pass those schedules
 is not atomic, whatever its methods say.
@@ -247,6 +260,13 @@ computer already holds rather than one it was handed with the receipt, and a hos
 publishing a different key is flagged, never silently adopted. Receipts from Decidio's hosted service
 also verify against the issuer built into the verifier. The verifier refuses an unpinned run unless you
 ask for one (`--allow-unpinned`), and marks that verdict.
+
+## Upgrading to 0.23.0
+
+**`@guard.approve` returns the decorated function's own value** (it returned a `ProtectedExecution`
+from 0.2.0 to 0.22.x). A caller that read `.value` from a decorated function drops `.value`, or keeps
+it by decorating with `@guard.approve(describe, returns="execution")`. `guard.protect` is unchanged and
+still returns the `ProtectedExecution`.
 
 ## Upgrading from 0.2.x to 0.3.0
 
@@ -382,11 +402,14 @@ wake-up.
   return commitments (`commitment_missing`) — it fails closed, never silently passes.
 
 ## Own the record — verify it yourself
-Every outcome is a sealed W3C-VC (Ed25519 did:key), tamper-evident and **offline-verifiable with no Decidio dependency**:
+Every outcome is a sealed W3C-VC (Ed25519 did:key), tamper-evident and **offline-verifiable with no Decidio dependency**.
+The verifier is its own Apache-2.0 package, [`decidio-verify`](https://pypi.org/project/decidio-verify/) (the twin of
+`@decidio/verify` on npm), which this SDK installs and pins: `decidio.verify` is that package's module, so an auditor
+who never installs the SDK runs exactly the same checks.
 ```bash
-pip install decidio[verify]
 python -m decidio verify receipt.json                      # the SDK door: no DID to paste
 python -m decidio.verify --issuer <did:key:...> receipt.json   # the standalone door, pinned explicitly
+pip install decidio-verify && decidio-verify receipt.json  # the verifier alone, without the SDK
 ```
 Every run pins to a **trust anchor** and prints it first. In order: an explicit `--issuer <did:key>`;
 else (the SDK door, `python -m decidio verify`) the issuer DID this computer remembered for your
@@ -427,7 +450,7 @@ Every Decidio error subclasses `DecidioError`, so one `except DecidioError:` cat
   side parses that into a float and rounds it, so the human would approve a different number from
   the one your function received. Pass those as strings.
 - `DecidioHttpError` — the gate refused the call. Carries `status`, `endpoint`, the parsed `body`,
-  and **`retryable`** — the field to branch on. A 401/403 is terminal (the agent token expired, or
+  and **`retryable`** — the field to branch on. A 401/403 is terminal (no agent token is set, the token expired, or
   someone re-ran `init` for that agent and revoked it): retrying cannot help, so the message names
   the fix. Anything else is transient: the SDK already retried the authorize with the same request key
   (0.12.0) - a request still waiting is answered with the one already waiting - and retrying is safe: it

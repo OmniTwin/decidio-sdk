@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { builtInAnchor, KNOWN_ISSUERS, pinRequiredMessage, runVerify } from "./verify.js";
 
 const VERSION: string = (() => {
@@ -25,10 +25,8 @@ Exit codes: 0 all verified · 1 verification failed or file unreadable · 2 usag
 anchor for these receipts.
 The same implementation ships inside @decidio/sdk as \`npx @decidio/sdk verify\`.`;
 
-/** EXPORTED so the argument parser can be tested without spawning a process. It was private, and
- *  the only way to exercise a flag was to run the binary — which is why the `=`-form bug (a
- *  silently dropped `--issuer=did:...` reporting VALID, unpinned) shipped in the first place. The
- *  Python twin already exported `run` for exactly this reason. */
+/** The CLI's entry point: parses `argv` (flags are strict - an unknown or malformed flag is refused, never ignored) and
+ *  returns the exit code. Exported so the argument parser can be called without spawning a process. */
 export function main(argv: string[]): number {
   const args = argv.slice(2);
   if (args[0] === "--version" || args[0] === "-v" || args[0] === "-V" || args[0] === "version") { console.log(VERSION); return 0; }
@@ -85,4 +83,8 @@ export function main(argv: string[]): number {
   return ok ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(main(process.argv));
+export function invokedAsProgram(entry: string | undefined, self: string): boolean {
+  if (!entry) return false;
+  try { return realpathSync(entry) === realpathSync(self); } catch { return true; }
+}
+if (invokedAsProgram(process.argv[1], fileURLToPath(import.meta.url))) process.exit(main(process.argv));
