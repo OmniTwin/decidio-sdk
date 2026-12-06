@@ -6,6 +6,11 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.25.0 - the version moves with @decidio/sdk (2026-12-06)
+
+- No change to how the Python SDK behaves.
+- Upgrade: nothing to change.
+
 ## 0.24.0 - the version moves with @decidio/sdk (2026-12-05)
 
 - No change to how the Python SDK behaves. The docs for `DecidioBlocked` quote the server's current reason for a

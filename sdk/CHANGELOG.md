@@ -7,6 +7,23 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.25.0 - `update` moves every Decidio hook on this computer, and a refusal names no other route (2026-12-06)
+
+- **`update` moves every Decidio hook on this computer to the running release.** New command: `npx @decidio/sdk@latest update`.
+  It moves Codex's and Cursor's copies (`~/.decidio/codex`, `~/.decidio/cursor`) and the Claude Code hooks `connect` wrote in
+  `~/.claude/settings.json` and the project's `.claude/settings.local.json`. `connect` (any host) and `y` at the upgrade prompt
+  now do the same. The hook lines in Codex's and Cursor's `hooks.json` don't change, so neither host asks for approval again.
+  Older copies are removed and the previous one is kept. Nothing to do on upgrade: run `update` once to bring older installs
+  forward.
+- **With the Decidio plugin on, `connect` removes Decidio's old Claude Code settings hooks.** Only Decidio's own entries go, and
+  it says so. Before, an earlier `connect`'s hooks stayed beside the plugin's, and every command was checked twice.
+- **A hook that is behind the latest release says so once per session**, at session start, with the command to run (Claude Code
+  settings-file hooks and Codex; on Cursor, the agent is asked to say it in its reply to a chat's first prompt). Off with `DECIDIO_NO_UPDATE_CHECK=1`.
+- **After a person rejects a command, or a policy blocks it, the agent is told not to suggest running it another way**,
+  including in the person's own terminal or with the host's `!`, and to name who to ask instead. This applies to Claude Code,
+  Codex and Cursor, and to `hook wait`'s answer.
+- **No Node deprecation warning (DEP0190) on Windows** from `connect` for Claude Code or from the upgrade prompt's `y`.
+
 ## 0.24.0 - a Windows folder delete waits for a person, and Cursor waits for its approval (2026-12-05)
 
 - **A Windows delete of a folder is held without `-Recurse`.** `Remove-Item <folder> -Force` deleted a folder and what was in it
