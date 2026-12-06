@@ -6,6 +6,13 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.24.0 - the version moves with @decidio/sdk (2026-12-05)
+
+- No change to how the Python SDK behaves. The docs for `DecidioBlocked` quote the server's current reason for a
+  workspace with no policy in force: only a coding agent's commands go to a person, and every other agent request is
+  blocked until a policy is on.
+- Upgrade: nothing to change.
+
 ## 0.23.0 - a suspended request says where it waits (2026-12-02)
 
 - **`@guard.approve` returns the decorated function's own value.** BREAKING for Python decorator callers who

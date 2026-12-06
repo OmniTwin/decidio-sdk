@@ -129,9 +129,10 @@ node --env-file=.env quickstart.mjs
 ```
 
 Nothing executes without either a named policy rule or a person. **In a new workspace with no
-rule switched on, Decidio blocks every agent request** and says why: the `DecidioBlockedError`
-reads "Decidio blocked the action: No policy is in force in this workspace, so Decidio blocks
-every agent request. The workspace owner switches on a rule in Policies." Every new workspace has a
+rule switched on, Decidio blocks your agent's requests** (only a coding agent's commands go to a
+person) and says why: the `DecidioBlockedError` reads "Decidio blocked the action: No policy is in
+force in this workspace, so Decidio blocks agent requests; only a coding agent's commands go to a
+person. The workspace owner switches on a rule in Setup → Your agent → Set its rules." Every new workspace has a
 ready-made spending rule, switched off: its owner sets its amounts and switches it on in Policies (or
 in the guided setup). With a rule in force, a request no auto-approve rule covers is **routed to a
 person** — distinct from a policy **block**, which refuses the action outright; no human can
@@ -739,13 +740,19 @@ that fits every other confirm error.
 
 Decidio holds a coding agent's destructive commands (recursive deletes, force-push, hard reset, `DROP`/`TRUNCATE`/`DELETE FROM`,
 infrastructure and container deletes, package publishing, `curl | sh`, disk wipes, turning Decidio off) until a person says
-yes on their phone, Slack, Teams or the web. Each yes runs that exact command once.
+yes on their phone, Slack, Teams or the web. Each yes runs that exact command once. On Windows, deleting a folder that has
+anything in it is held however it is written: `Remove-Item`, `ri`, `del`, `erase`, `rd`, `rm` and `rmdir` with or without
+`-Recurse` or `/s`, and `[IO.Directory]::Delete`. So is a delete whose target the hook can't read (a variable, a wildcard, piped
+input). One command that deletes many files without a recursive flag is held too: `xargs rm`, a delete in a loop over a variable
+(bash, PowerShell or cmd), `rm dir/*` or `rm -f *`, `Get-ChildItem | Remove-Item`. Deleting a file, a pattern such as `rm *.log`,
+or an empty folder runs as before. The hook reads one call at a time: a folder deleted file by file, one call per file, isn't
+held. Each coding agent is connected on its own: run `connect` once for each one you use.
 
 | Host | Status | How to connect |
 |---|---|---|
 | Claude Code | Available | `npx @decidio/sdk connect` |
 | Codex (CLI and Desktop, on your computer) | Available (0.23.0+) | `npx @decidio/sdk connect --host codex`, or a plain `connect` run inside Codex |
-| Cursor (its agent CLI and the desktop app, now called Grok Build) | Available (0.23.0+) | `npx @decidio/sdk connect --host cursor` |
+| Cursor (its agent CLI and the desktop app, now called Grok Build) | Available (0.23.0+) | `npx @decidio/sdk connect --host cursor`, or a plain `connect` run by Cursor's agent |
 
 **Claude Code.** `connect` pairs the computer and installs Decidio's hook; the CLI section below has the details (`hook install`,
 `hook lock`, `hook managed-settings`). A held command waits for 5 s, then is refused with its decision number; Claude waits in the
@@ -776,14 +783,29 @@ background and retries exactly the same command once it is approved.
 **Cursor.**
 - `connect --host cursor` writes Decidio's hook into `~/.cursor/hooks.json`, for Cursor's agent CLI (`agent`) and its desktop app
   (now called Grok Build). Cursor reads the file at once: there is no restart and no approval step.
-- The hook runs before every tool call (`preToolUse`), so it holds shell commands and file writes. Cursor's "Run Everything" mode
-  still runs it.
+- The hook runs before every tool call (`preToolUse`). What it reads in Cursor:
+  - shell commands, by the same rules as Claude Code and Codex;
+  - Cursor's Delete tool, as the shell command it amounts to: a folder as `rm -r` (held), a file as `rm` (not held). A Delete
+    call that names no path is refused. A Delete that runs after an approval spends that approval, but Decidio doesn't record
+    the run itself, as it does for a shell command;
+  - file writes and edits to the files that turn Decidio on or off;
+  - Read, Grep and Glob are let through. MCP tool calls and other tools aren't read, unless their input names one of Decidio's
+    hook files, in which case they are refused.
+
+  Cursor's "Run Everything" mode still runs the hook.
+- Inside Cursor's agent, a plain `connect` connects Cursor and says so.
+- Cursor also runs the hooks in Claude Code's settings and plugins. Where Cursor's own Decidio hook is
+  installed, Decidio's Claude Code hook stands aside when Cursor calls it, so each command is asked once. Without it, or on a
+  locked Claude Code line, the Claude Code hook still answers.
 - The hook is written with `failClosed`, and its line runs a launcher, so a crash, a hang, a missing guard or an answer in another
   shape refuses the command.
 - Cursor's requests are filed under their own Cursor agent; Cursor asks you to pair once. The email Cursor puts in its hook input
   is never sent to Decidio or used to decide who approves.
-- A held command waits for 5 s, then is refused with its decision number; the agent waits in the background and retries exactly
-  the same command once it is approved.
+- A held command waits for 5 s, then is refused with its decision number. Cursor runs
+  `npx @decidio/sdk hook wait <id> --host cursor`, which returns when the person decides, and retries exactly the same command
+  once it is approved. If that wait can't reach Decidio, Cursor waits 10 seconds and retries the same command, up to 4 times,
+  then asks you. `hook wait` also takes the record number the refusal shows (`D·0012`, `D-0012` or `D0012`) for a command held
+  on the same computer.
 - An administrator locks Decidio for Cursor on Linux with `cd / && sudo -H npx @decidio/sdk hook lock --host cursor` (it merges
   Decidio's handlers into `/etc/cursor/hooks.json`). On macOS and Windows, `hook lock --host cursor --print` gives the handlers for
   device management (Cursor reads `/Library/Application Support/Cursor/hooks.json` and `C:\ProgramData\Cursor\hooks.json`). After a

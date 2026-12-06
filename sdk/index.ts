@@ -81,8 +81,9 @@ export interface ApprovalContext {
 }
 
 /** Decidio blocked the action; fn never ran. `reason` is Decidio's own: with no policy in force in the workspace it reads
- *  "No policy is in force in this workspace, so Decidio blocks every agent request. The workspace owner switches on a rule in
- *  Policies." (the server's one reason for its deny-by-default); otherwise "blocked by policy". */
+ *  "No policy is in force in this workspace, so Decidio blocks agent requests; only a coding agent's commands go to a person.
+ *  The workspace owner switches on a rule in Setup → Your agent → Set its rules." (the server's one reason for its
+ *  deny-by-default); otherwise "blocked by policy". */
 export class DecidioBlockedError extends Error {
   constructor(public reason: string, public decisionId: string) {
     super(`Decidio blocked the action: ${reason}`);

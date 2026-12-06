@@ -75,9 +75,10 @@ never does). First run tip: pass
 `mode="blocking"` to `guard.protect(...)` to watch the whole loop live (trigger → route to a
 human → approve with `python -m decidio approvals approve <id>` → your function executes).
 Nothing executes without either a named policy rule or a person. **In a new workspace with no
-rule switched on, Decidio blocks every agent request** and says why: `DecidioBlocked` carries
-Decidio's reason, "No policy is in force in this workspace, so Decidio blocks every agent request.
-The workspace owner switches on a rule in Policies." Every new workspace has a ready-made spending
+rule switched on, Decidio blocks your agent's requests** (only a coding agent's commands go to a
+person) and says why: `DecidioBlocked` carries Decidio's reason, "No policy is in force in this
+workspace, so Decidio blocks agent requests; only a coding agent's commands go to a person. The
+workspace owner switches on a rule in Setup → Your agent → Set its rules." Every new workspace has a ready-made spending
 rule, switched off: its owner sets its amounts and switches it on in Policies (or in the guided setup).
 With a rule in force, a request no auto-approve rule covers **routes to a person** — the product
 working, not a misconfiguration. (A **block** is different: a named block rule refuses the action

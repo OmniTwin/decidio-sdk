@@ -16,8 +16,9 @@ class DecidioBlocked(DecidioError):
     """Policy blocked the action (incl. the universal deny-by-default backstop). fn never runs.
 
     ``reason`` is Decidio's own: with no policy in force it reads "No policy is in force in this
-    workspace, so Decidio blocks every agent request. The workspace owner switches on a rule in
-    Policies." Otherwise "blocked by policy"."""
+    workspace, so Decidio blocks agent requests; only a coding agent's commands go to a person. The
+    workspace owner switches on a rule in Setup → Your agent → Set its rules." Otherwise "blocked by
+    policy"."""
 
     def __init__(self, reason: str, decision_id: str):
         super().__init__(f"Decidio blocked the action: {reason}")

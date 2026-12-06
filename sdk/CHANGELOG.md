@@ -5,6 +5,39 @@ the gate, signing, receipts and the verifier - is conformance-locked between the
 first-run surfaces (the fork, `--demo`, the code sign-in) are TypeScript-first and named as such in the parity
 allowlist. Each entry names what changed, what a reader must do on upgrade, and what proved it.
 
+## Unreleased
+
+## 0.24.0 - a Windows folder delete waits for a person, and Cursor waits for its approval (2026-12-05)
+
+- **A Windows delete of a folder is held without `-Recurse`.** `Remove-Item <folder> -Force` deleted a folder and what was in it
+  without asking. Now `Remove-Item`, `ri`, `del`, `erase` and `rd` (and `rm` and `rmdir` on Windows) on a folder that has anything
+  in it count as a recursive delete, with or without `-Recurse` or `/s`. So does `[IO.Directory]::Delete`, and so does a delete
+  whose target the hook can't read: a variable, a wildcard, piped input, or a relative path after a change of folder on the same
+  line. Deleting a file or an empty folder runs as before. This applies to Claude Code, Codex and Cursor.
+- **One command that deletes many files is held without a recursive flag.** `xargs rm`, a delete in a loop over a variable
+  (bash `for`/`while`, PowerShell `ForEach-Object`/`foreach`/`%`, cmd `for ... do del`), and a delete of everything in a folder
+  (`rm dir/*`, `rm -f *`, `Remove-Item *`, `Get-ChildItem | Remove-Item`) now count as recursive deletes. `rm *.log` and other
+  narrower patterns run as before. A folder deleted file by file, one call per file, still isn't held: the hook reads one call
+  at a time.
+- **`hook wait` takes the record number.** `hook wait D·0012` (or `D-0012`, `D0012`) waits on the decision a command held on
+  the same computer named.
+- **Cursor's Delete tool is held as the shell command it amounts to.** Deleting a folder counts as `rm -r` and waits for a
+  person. Deleting a file counts as `rm` and runs. A Delete call that names no path is refused.
+- **Cursor waits for the approval itself.** A held command tells Cursor to run `npx @decidio/sdk hook wait <id> --host cursor`
+  and then retry exactly the same command. If that wait can't reach Decidio, Cursor retries every 10 seconds, up to 4 times,
+  then asks you. `hook wait` takes `--host`, so it reads that agent's own connection.
+- **A plain `connect` run by Cursor's agent connects Cursor**, and says so (as it already did for Codex). Inside Claude Code or
+  Codex, their own connections still come first.
+- **Decidio's Claude Code hook stands aside when Cursor calls it.** Cursor also runs the hooks in Claude Code's settings and
+  plugins, so the same command could be asked twice. Now, where Cursor's own Decidio hook is
+  installed, it is asked once, by that hook; without it, the Claude Code hook still answers. `connect --host cursor`
+  says so.
+- **Windows: `connect --host codex|cursor` no longer prints Node 24's DEP0190 warning.** The npm command is now quoted where
+  needed, so a home folder with a space in its name installs too.
+- The docs for `DecidioBlockedError` quote the server's current reason for a workspace with no policy in force: only a
+  coding agent's commands go to a person, and every other agent request is blocked until a policy is on.
+- Upgrade: nothing to change. Connect each coding agent you use once (`connect`, `connect --host codex`, `connect --host cursor`).
+
 ## 0.23.0 - a suspended request says where it waits, and the command line says where a command goes (2026-12-02)
 
 - **Codex on your computer (`connect --host codex`, `hook lock --host codex`).** The guard holds Codex CLI and Codex Desktop's
