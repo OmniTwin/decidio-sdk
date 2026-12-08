@@ -117,7 +117,7 @@ def gate(guard: Any, ctx: dict, run: Callable[[], Any], evidence: Any = None) ->
 
             raise DecidioBlocked(f"this LangGraph run exposes no thread/task identity (a checkpointer with a thread_id, "
                                  f"langgraph.config.get_config() and the node execution's scratchpad are required), so a resumed "
-                                 f"node could not recognise decision "
+                                 f"node could not recognize decision "
                                  f"{auth.decision_id} as its own. Nothing was executed; {auth.decision_id} is pending in Decidio - "
                                  f"reject it (python -m decidio approvals reject {auth.decision_id}).", auth.decision_id)
 

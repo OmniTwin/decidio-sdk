@@ -9,12 +9,14 @@ is the two-minute tour, the sign-in and the token admin around it. Install, wrap
 ## The two-minute tour
 
 ```bash
-npx decidio                          # the short form: asks one question, then does the thing you picked
-npx @decidio/sdk quickstart          # against your workspace (you need an invite - request one below)
-npx @decidio/sdk quickstart --demo   # no invite yet? the same tour on this machine, against a local stand-in of the API
-# Not sure? The bare command asks: with no sign-in on this computer it asks whether you have an
-# invite (n → the local demo; y → sign in, then the tour or your own agent). Every answer prints
-# the command it stands for, so you never need the questions twice.
+npx decidio                          # the short form: asks which Decidio, then does the thing you picked
+npx @decidio/sdk quickstart --demo   # the whole tour on this machine, against a local stand-in of the API - no account
+npx @decidio/sdk init <agentId>      # wire up your own agent (signs you in first)
+# Not sure? The bare command asks first which Decidio: Production, or Staging (invite only). On
+# Production it offers the local demo, your own agent, your phone, and sign in or out. Staging is
+# written to the folder's .env (DECIDIO_API_URL) and asks whether you have an invite, then offers
+# the two-minute tour there. With DECIDIO_API_URL set, or signed in already, it doesn't ask. Every
+# answer prints the command it stands for, so you never need the questions twice.
 ```
 
 One command, guided: it registers a fresh agent (key generated locally), gates a demo action
@@ -73,8 +75,8 @@ npx @decidio/sdk init --unique my-agent   # --unique appends a random suffix: co
 > works — skip this step and continue at step 3.
 
 Every network command talks to Decidio (`https://mcp.decidioai.com`) by default (`verify` is offline) and announces its
-target host on stderr each run — set `DECIDIO_API_URL` (env or `.env`) to point at another Decidio instead: the invite-only
-lab is `https://mcp-staging.decidioai.com`.
+target host on stderr each run — set `DECIDIO_API_URL` (env or `.env`) to point at another Decidio instead: staging (invite
+only) is `https://mcp-staging.decidioai.com`.
 
 `init` signs you into your workspace (the 8-character code the CLI emails you — type it where you asked —
 or, for an account made before sign-up became passwordless, its email + password), generates the agent's Ed25519 keypair **locally** (only the public `did:key`
@@ -461,7 +463,7 @@ r.reportRecorded;   // false — r.diagnostic says the decision was DENIED
 // A decision that is still `invoking` may be running the action at this moment. Releasing it would
 // let a second worker run the same approved action, so it takes an explicit assertion — from you,
 // after you have checked. Nothing here can see another machine's process table, so this is your
-// judgement, and it is stamped into the ledger as such.
+// judgment, and it is stamped into the ledger as such.
 await guard.resume.reconcile(id, { outcome: "not_committed", reason: "…" });   // refused while invoking
 await guard.resume.reconcile(id, { outcome: "not_committed", reason: "…", workerStopped: true });  // released
 ```
@@ -666,7 +668,7 @@ ask for one (`--allow-unpinned`), and marks that verdict.
 
 ## Upgrading from 0.2.x to 0.3.0
 
-0.3.0 is a breaking release. Every item below changes behaviour a 0.2.x caller may depend on, so
+0.3.0 is a breaking release. Every item below changes behavior a 0.2.x caller may depend on, so
 none of it is left to be discovered at runtime.
 
 **If you wrote a custom `PendingStore`, it will fail to construct.** `markDiscarded(decisionId,
@@ -847,8 +849,8 @@ background and retries exactly the same command once it is approved.
   older than the latest release says so once, with the command above. On Cursor, the first prompt of a chat asks the agent to
   tell you the same line in its reply (Cursor shows a hook's text only through the agent). It reads the same daily npm check as the upgrade prompt,
   never delays the session, and is off with `DECIDIO_NO_UPDATE_CHECK=1`.
-- **The token recovery journal** (`.decidio-token-journal`, owner-only, gitignored; ids and timestamps, never a token value; append-only by the CLI's behaviour — not OS-enforced or tamper-evident). One JSON row per event: `minted` (a token was issued, written BEFORE its credential file), `retired how=persisted` (the credential file now holds it - the token is live and that file is its handle; not revoked), `retired how=revoked` (revoked server-side), `probe` (a durability check). `doctor` names rows still outstanding; `quickstart cleanup` sweeps them.
-- `quickstart --demo` — the same tour with no account: an in-process stand-in of the API on 127.0.0.1 (shipped in this package) answers every door, a key generated for the run signs a real receipt (its content says `local-demo`; pinning it to the hosted issuer fails), and the web/phone door is a hosted demo decision page reached through a one-word relay (no account, no record, ten minutes). Your folder gains exactly one file, the receipt. Offline, the tour is terminal-only and says so.
+- **The token recovery journal** (`.decidio-token-journal`, owner-only, gitignored; ids and timestamps, never a token value; append-only by the CLI's behavior — not OS-enforced or tamper-evident). One JSON row per event: `minted` (a token was issued, written BEFORE its credential file), `retired how=persisted` (the credential file now holds it - the token is live and that file is its handle; not revoked), `retired how=revoked` (revoked server-side), `probe` (a durability check). `doctor` names rows still outstanding; `quickstart cleanup` sweeps them.
+- `quickstart --demo` — the same tour with no account: an in-process stand-in of the API on 127.0.0.1 (shipped in this package) answers every door, a key generated for the run signs a real receipt (its content says `local-demo`; pinning it to the hosted issuer fails), and the web/phone door is a hosted demo decision page reached through a one-word relay on the Decidio you target (production by default; no account, no record, ten minutes; `DECIDIO_DEMO_RELAY_URL` names another, and an empty one keeps the tour terminal-only). Your folder gains exactly one file, the receipt. Offline, the tour is terminal-only and says so.
 - `quickstart --phone web` — the QR at the human step opens the phone web rendering even when the Decidio app is installed (by default it opens the app when there is one).
 - `login [email]` / `logout` — sign in ONCE (the CLI emails you an 8-character code; you type it) and forget that sign-in on this computer (the session token itself stays valid until it expires (up to 30 days) — there is no server-side revocation yet). The session is stored in your user profile, owner-only, bound to the terminal window that created it, for 30 days; `DECIDIO_SESSION_TOKEN` in the environment outranks it (headless shells).
 - `dev [--target URL] [--port N]` — local relay for the resume webhook (operator setups)
@@ -900,7 +902,7 @@ never npx.
 - `DecidioRequestChangedError` (0.7.0, a `DecidioBlockedError`) — Decidio approved the decision for a *different* request than the one about to run ("the request changed after approval"); nothing executed. Ask again for the request you mean to run.
 - `DecidioApprovalUnverifiedError` (0.7.0, a `DecidioBlockedError`) — the approval could not be tied to this request: `code: "commitment_missing"` (Decidio returned no request commitment although this SDK sent one — typically a gate older than 0.7.0) or `"unverifiable"`. Nothing executed.
 - `DecidioSuspendedError` — (durable mode) the action was routed and is parked for async approval; the process may exit and resume later. Not a failure.
-- `DecidioTimeoutError` — (blocking mode only) no human decided within `pollTimeoutMs` (default 10 min); nothing executed locally. Since 0.6.4 the SDK's last act before throwing is to tell Decidio it gave up, so the request is closed as **withdrawn** (it leaves the queue; a later approval does nothing) — `error.withdrawn` is `true` when that landed and `false` when the call failed and the request may still be open. Withdrawing needs the bound agent token and the signing key `init` writes (an unbound or unsigned caller cannot withdraw anything — it just gets `withdrawn:false`). If a human decided in the last poll window, the SDK honours that decision instead: the action runs as approved, or `DecidioRejectedError` is thrown. The durable path never withdraws: its parked action is what a later approval resumes. Since 0.12.0 a request that may be shared is never withdrawn: after an `idempotentReplay` or `openTwin` answer, or a 409 `SHARED_REQUEST`, `error.shared` is `true` and a person still decides it.
+- `DecidioTimeoutError` — (blocking mode only) no human decided within `pollTimeoutMs` (default 10 min); nothing executed locally. Since 0.6.4 the SDK's last act before throwing is to tell Decidio it gave up, so the request is closed as **withdrawn** (it leaves the queue; a later approval does nothing) — `error.withdrawn` is `true` when that landed and `false` when the call failed and the request may still be open. Withdrawing needs the bound agent token and the signing key `init` writes (an unbound or unsigned caller cannot withdraw anything — it just gets `withdrawn:false`). If a human decided in the last poll window, the SDK honors that decision instead: the action runs as approved, or `DecidioRejectedError` is thrown. The durable path never withdraws: its parked action is what a later approval resumes. Since 0.12.0 a request that may be shared is never withdrawn: after an `idempotentReplay` or `openTwin` answer, or a 409 `SHARED_REQUEST`, `error.shared` is `true` and a person still decides it.
 - `DecidioRateLimitError` — the workspace's governed-action limit was hit; carries the server's `limit` / `remaining` / `resetAt`.
 - `DecidioHttpError` — the gate refused the call. Carries `status`, `endpoint`, the parsed `body`,
   and **`retryable`** — the field to branch on. A 401/403 is terminal (no agent token is set, the token expired, or

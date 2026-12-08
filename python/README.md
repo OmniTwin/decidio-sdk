@@ -43,7 +43,7 @@ create_opp({"Amount": 86_000})                 # your function's value; returns=
 > notice and continues (`DECIDIO_REQUIRE_LATEST=1` makes it exit). `DECIDIO_NO_UPDATE_CHECK=1` skips it. Nothing is sent
 > to Decidio; `verify` never checks.
 >
-> The token recovery journal (`.decidio-token-journal`, owner-only, gitignored; append-only by the CLI's behaviour, not
+> The token recovery journal (`.decidio-token-journal`, owner-only, gitignored; append-only by the CLI's behavior, not
 > OS-enforced or tamper-evident; ids and timestamps, never a token
 > value) has one JSON row per event: `minted` (issued, written BEFORE the credential file), `retired how=persisted` (the
 > credential file holds it - live, and that file is its handle; not revoked), `retired how=revoked`, `probe`. `doctor`
@@ -271,7 +271,7 @@ still returns the `ProtectedExecution`.
 
 ## Upgrading from 0.2.x to 0.3.0
 
-0.3.0 is a breaking release. Every item below changes behaviour a 0.2.x caller may depend on, so
+0.3.0 is a breaking release. Every item below changes behavior a 0.2.x caller may depend on, so
 none of it is left to be discovered at runtime.
 
 **If you wrote a custom `PendingStore`, it will fail to construct.** `mark_discarded(decision_id,
@@ -443,7 +443,7 @@ Every Decidio error subclasses `DecidioError`, so one `except DecidioError:` cat
 - `DecidioRequestChanged` (0.7.0, a `DecidioBlocked`) — Decidio approved the decision for a *different* request than the one about to run ("the request changed after approval"); nothing executed. Ask again for the request you mean to run.
 - `DecidioApprovalUnverified` (0.7.0, a `DecidioBlocked`) — the approval could not be tied to this request: `code == "commitment_missing"` (Decidio returned no request commitment although this SDK sent one — typically a gate older than 0.7.0) or `"unverifiable"`. Nothing executed.
 - `DecidioSuspended` — durable mode: parked for async approval. Not a failure.
-- `DecidioTimeout` — blocking mode only: nobody decided in time; nothing executed. Since 0.6.4 the SDK's last act before raising is to tell Decidio it gave up, so the request is closed as **withdrawn** (it leaves the queue; a later approval does nothing) — `err.withdrawn` is `True` when that landed and `False` when the call failed and the request may still be open. Withdrawing needs the bound agent token and the signing key `init` writes (an unbound or unsigned caller cannot withdraw anything — it just gets `withdrawn=False`). If a human decided in the last poll window, the SDK honours that decision instead: the action runs as approved, or `DecidioRejected` is raised. The durable path never withdraws: its parked action is what a later approval resumes. Since 0.12.0 a request that may be shared is never withdrawn: after an `idempotentReplay` or `openTwin` answer, or a 409 `SHARED_REQUEST`, `err.shared` is `True` and a person still decides it.
+- `DecidioTimeout` — blocking mode only: nobody decided in time; nothing executed. Since 0.6.4 the SDK's last act before raising is to tell Decidio it gave up, so the request is closed as **withdrawn** (it leaves the queue; a later approval does nothing) — `err.withdrawn` is `True` when that landed and `False` when the call failed and the request may still be open. Withdrawing needs the bound agent token and the signing key `init` writes (an unbound or unsigned caller cannot withdraw anything — it just gets `withdrawn=False`). If a human decided in the last poll window, the SDK honors that decision instead: the action runs as approved, or `DecidioRejected` is raised. The durable path never withdraws: its parked action is what a later approval resumes. Since 0.12.0 a request that may be shared is never withdrawn: after an `idempotentReplay` or `openTwin` answer, or a 409 `SHARED_REQUEST`, `err.shared` is `True` and a person still decides it.
 - `DecidioRateLimitError` — the workspace's governed-action limit; carries `limit` / `remaining` / `reset_at`.
 - `DecidioUnsafeArguments` — your call arguments cannot survive JSON with their meaning intact, so
   nothing was routed and nothing ran. The message names the field and the fix. Most often: a `NaN`

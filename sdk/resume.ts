@@ -208,7 +208,7 @@ export interface ExecutionRecord {
    *  audit of the agent-side ledger can tell an observed execution from an asserted one. */
   /** `workerStopped` records that a HUMAN asserted the claiming worker was stopped before this
    *  decision was released — the assertion that made the release legal. It is stamped here because
-   *  the whole point of requiring it is to put a name against that judgement: without it the ledger
+   *  the whole point of requiring it is to put a name against that judgment: without it the ledger
    *  showed a decision released from `invoking` with no trace that anyone had claimed to check. */
   reconciled?: { outcome: SettleOutcome; reason?: string; at: string; workerStopped?: boolean };
   /** Set when a DENIED decision also carries an execution record. That pair is the single most
@@ -504,7 +504,7 @@ export class MemoryPendingStore implements PendingStore {
  *  logged IN, which is not always who is writing. A Windows service, a scheduled task or an
  *  impersonated thread has a different effective identity, and granting the wrong name while
  *  `/inheritance:r` strips every other ACE is how a hardening step locks the writer out of its own
- *  secrets. A SID also needs no localisation or escaping, where a name can carry spaces, a domain
+ *  secrets. A SID also needs no localization or escaping, where a name can carry spaces, a domain
  *  prefix, or be renamed out from under the ACE. */
 export function windowsPrincipal(): string {
   const sysRoot = process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows";
@@ -645,7 +645,7 @@ export class FilePendingStore implements PendingStore {
       try {
         const r = JSON.parse(readFileSync(f, "utf8")) as ExecutionRecord;
         if (!r || typeof r !== "object" || !(EXECUTION_STATES as readonly string[]).includes((r as { state?: unknown }).state as string)) {
-          return { rec: null, rev: top, corrupt: [`${f}: the record carries no recognised state (${JSON.stringify((r as { state?: unknown })?.state ?? null)})`] };
+          return { rec: null, rev: top, corrupt: [`${f}: the record carries no recognized state (${JSON.stringify((r as { state?: unknown })?.state ?? null)})`] };
         }
         return { rec: r, rev: top, corrupt: [] };
       } catch (e: any) {
@@ -979,7 +979,7 @@ export class DecidioSuspendedError extends Error {
  *  `no_handler` for the boundary loser although a handler was registered. A loss to a FINAL
  *  answer (a denial, an execution) stays `already_resolved`. Additive, like the two above. */
 /** `not_approved` (0.7.0): the signal said "approved" but DECIDIO does not record an approval for this
- *  decision (it is still pending, or answered a state this SDK does not recognise). Every resume signal
+ *  decision (it is still pending, or answered a state this SDK does not recognize). Every resume signal
  *  is a wake-up now, never the authority: the approval is confirmed with GET /agent/status right before
  *  the action runs. Nothing ran; the entry stays parked and a later signal resolves it. Not a resolution,
  *  so `onResolved` does not fire (like `unknown`).
@@ -1219,7 +1219,7 @@ export function verifyResumeSignature(secret: string, body: string, header: stri
  *  It now DELEGATES to `readConfirmResponse` rather than re-implementing the check, because the
  *  two had drifted into opposite answers: this function accepted `confirmation: "anything"` and
  *  handed it back as a recorded tier, while the parser every real door uses treats an
- *  unrecognised tier as NOT evidence (closed enum, fail-closed — an answer we do not understand
+ *  unrecognized tier as NOT evidence (closed enum, fail-closed — an answer we do not understand
  *  is never evidence). Its own comment claimed it was "shared by every confirm door", and no door
  *  called it: the claim was what kept anyone from noticing the disagreement. */
 export function assertConfirmRecorded(body: any, decisionId: string, signed: boolean): string {
@@ -1337,7 +1337,7 @@ export async function checkApproval(
   if (state === "rejected") return no("rejected", serverReason);
   if (state === "blocked") return no("blocked", serverReason);
   if (state === "pending") return no("pending", `Decidio records decision ${decisionId} as pending - no human has approved it`);
-  if (state !== "approved" && state !== "auto_approved") return no("unrecognized_state", `Decidio answered state ${JSON.stringify(st?.state ?? null)} for decision ${decisionId}, which is not an approval this SDK recognises (an answer it does not understand is never permission)`);
+  if (state !== "approved" && state !== "auto_approved") return no("unrecognized_state", `Decidio answered state ${JSON.stringify(st?.state ?? null)} for decision ${decisionId}, which is not an approval this SDK recognizes (an answer it does not understand is never permission)`);
   if (st?.spent === true) return no("spent", `decision ${decisionId} was approved once and that approval is already spent (an execution is recorded on it) - ask again for a fresh approval; nothing was executed`);
   if (typeof st?.grantExpiresAt === "string") {
     const until = Date.parse(st.grantExpiresAt);

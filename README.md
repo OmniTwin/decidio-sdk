@@ -34,7 +34,7 @@ This repository is a release mirror: each release is one commit, and pull reques
 - Questions and bug reports: support@decidioai.com
 - Security issues: security@decidioai.com
 
-## Licence
+## License
 
 - `sdk/`, `alias/` and `python/` (`@decidio/sdk`, `decidio` on npm, `decidio` on PyPI): the Functional Source License,
   Version 1.1, ALv2 Future License (`LICENSE`). Any use is permitted except a competing product or service, and each

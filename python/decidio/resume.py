@@ -50,7 +50,7 @@ def windows_principal() -> str:
     logged IN, which is not always who is writing. A Windows service, a scheduled task or an
     impersonated thread has a different effective identity, and granting the wrong name while
     /inheritance:r strips every other ACE is how a hardening step locks the writer out of its own
-    secrets. A SID also needs no localisation or escaping, where a name can carry spaces, a domain
+    secrets. A SID also needs no localization or escaping, where a name can carry spaces, a domain
     prefix, or be renamed out from under the ACE."""
     import subprocess as _sp
 
@@ -956,7 +956,7 @@ class FilePendingStore:
 
 
                 if not isinstance(raw, dict) or raw.get("state") not in EXECUTION_STATES:
-                    return None, top, [f"{f}: the record carries no recognised state ({json.dumps(raw.get('state') if isinstance(raw, dict) else None)})"]
+                    return None, top, [f"{f}: the record carries no recognized state ({json.dumps(raw.get('state') if isinstance(raw, dict) else None)})"]
                 return self._json_to_rec(raw, raw.get("state")), top, []
             except FileNotFoundError:
                 continue
@@ -1501,7 +1501,7 @@ def check_approval(transport: Transport, cfg: Any, decision_id: str, request: Di
         return no("pending", f"Decidio records decision {decision_id} as pending - no human has approved it")
     if state not in ("approved", "auto_approved"):
         return no("unrecognized_state", f"Decidio answered state {st.get('state')!r} for decision {decision_id}, which is not an "
-                                        f"approval this SDK recognises (an answer it does not understand is never permission)")
+                                        f"approval this SDK recognizes (an answer it does not understand is never permission)")
 
 
 

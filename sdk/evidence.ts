@@ -45,7 +45,7 @@ export interface EvidenceOutcome {
    *  parse. */
   executionReportReason?: string;
   /** Whether re-sending this report could succeed. False for a refusal the server will repeat
-   *  (an unrecognised tier, a denied success flag); true for a transport or availability failure.
+   *  (an unrecognized tier, a denied success flag); true for a transport or availability failure.
    *  Undefined when the report WAS recorded and there is nothing to retry. */
   confirmationRetryable?: boolean;
   /** Whether the reported value reached durable storage, so `reconfirm()` can re-send it. On the
@@ -90,7 +90,7 @@ export function readConfirmResponse(body: unknown, opts: { signed: boolean; capt
   }
   const tier = b.confirmation as string;
   if (!(EVIDENCE_TIERS as readonly string[]).includes(tier)) {
-    return { reportRecorded: false, executionConfirmed: false, confirmationRetryable: false, reportJournalled: journalled, diagnostic: `the gate reported an evidence tier this SDK does not recognise (${JSON.stringify(tier)}) — refusing to treat it as evidence. Upgrade @decidio/sdk; your action DID run, and ${retry}` };
+    return { reportRecorded: false, executionConfirmed: false, confirmationRetryable: false, reportJournalled: journalled, diagnostic: `the gate reported an evidence tier this SDK does not recognize (${JSON.stringify(tier)}) — refusing to treat it as evidence. Upgrade @decidio/sdk; your action DID run, and ${retry}` };
   }
   const rpt = (body as { executionReport?: unknown } | null)?.executionReport as { verified?: unknown; reason?: unknown } | undefined;
   const hasVerdict = !!rpt && typeof rpt === "object" && typeof rpt.verified === "boolean";

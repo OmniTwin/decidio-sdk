@@ -175,9 +175,9 @@ def _walk(v: Any, p: str, seen: set) -> JsonValue:
 
 
     if isinstance(v, dict):
-        raise _refuse(p, f"is a {_type_name(v)} (a dict subclass)", "only a plain dict round-trips with its behaviour intact (an OrderedDict's ordering semantics, a defaultdict's factory and a Counter's arithmetic are all lost) - pass dict(value).")
+        raise _refuse(p, f"is a {_type_name(v)} (a dict subclass)", "only a plain dict round-trips with its behavior intact (an OrderedDict's ordering semantics, a defaultdict's factory and a Counter's arithmetic are all lost) - pass dict(value).")
     if isinstance(v, list):
-        raise _refuse(p, f"is a {_type_name(v)} (a list subclass)", "only a plain list round-trips with its behaviour intact - pass list(value).")
+        raise _refuse(p, f"is a {_type_name(v)} (a list subclass)", "only a plain list round-trips with its behavior intact - pass list(value).")
 
 
     raise _refuse(p, f"is a {_type_name(v)}", "only plain JSON values (None, bool, str, finite int/float, list, dict with string keys) survive serialization with their meaning intact - convert it to plain JSON first (e.g. str(value) for a datetime, float(value) for a Decimal, value.value for an Enum, dataclasses.asdict(value)).")
@@ -223,7 +223,7 @@ def _number(v: Any) -> str:
     one implementation that already gets it right.
 
     This used to be a second, home-rolled serializer, and it measurably disagreed with the TS
-    canonicaliser at ordinary values: 1e21 (JS "1e+21" vs Python's 22 digits), 1e-7 ("1e-7" vs
+    canonicalizer at ordinary values: 1e21 (JS "1e+21" vs Python's 22 digits), 1e-7 ("1e-7" vs
     "1e-07"), 1e-6 ("0.000001" vs "1e-06"). Every Python signature and digest routes through
     here, so a Python agent whose result contained such a number had its attestation silently
     refused by the server's re-hash. The correct ECMAScript algorithm lives in jcs._es_number

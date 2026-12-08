@@ -7,6 +7,27 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.26.0 - the first run asks which Decidio, the demo's links follow it, and US spelling (2026-12-08)
+
+- **The first run asks which Decidio: Production or Staging (invite only).** The bare `npx @decidio/sdk` (and `quickstart` on
+  a terminal with no sign-in) asks it first. Production goes straight to one menu: the local demo, wiring up your own agent
+  (`init`), putting Decidio on your phone, and sign in or out; your own agent and your phone sign you in first. Staging is
+  written to the folder's `.env` as `DECIDIO_API_URL`, so the commands that follow stay there, and then asks whether you have
+  an invite, as before, with the two-minute tour. The question is skipped when `DECIDIO_API_URL` is set (shell or `.env`),
+  when `DECIDIO_SESSION_TOKEN` is set, when this terminal is already signed in (that sign-in's Decidio is used), and without
+  a terminal, so scripts are unchanged. Before, the first run offered the staging tour to everyone, and a sign-in there sent
+  no email unless the address had an invite.
+- **`quickstart --demo`'s web and phone links use the Decidio you target**: production by default, staging when
+  `DECIDIO_API_URL` names it, and a self-hosted Decidio's own (one that has no relay leaves the tour terminal-only, as when
+  offline). Before, they always went through staging. `DECIDIO_DEMO_RELAY_URL` still names another relay.
+- **`https://decidio-prod-api.onrender.com` counts as production** (the first run's menu, and links to `app.decidioai.com`),
+  in both CLIs.
+- **Messages and documentation use US spelling** (organization, recognize, behavior, license). The words are the same
+  otherwise. Code that matches the text of a message should match the US spelling: `unrecognized authorization verdict`,
+  `does not recognize`.
+- Upgrade: code that matches a message's text should match the US spelling. Scripts, and terminals with `DECIDIO_API_URL`,
+  `DECIDIO_SESSION_TOKEN` or a sign-in, see no new question.
+
 ## 0.25.0 - `update` moves every Decidio hook on this computer, and a refusal names no other route (2026-12-06)
 
 - **`update` moves every Decidio hook on this computer to the running release.** New command: `npx @decidio/sdk@latest update`.

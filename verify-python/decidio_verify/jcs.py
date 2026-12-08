@@ -23,7 +23,7 @@ Where Python's defaults differ from RFC 8785, and what this module does instead:
     the canonical form, so strings are escaped here.
  4. Literals: str(True) is "True"; true/false/null are emitted.
  5. Non-finite numbers raise.
- 6. bool is an int in Python, so it is tested first (True must not canonicalise as 1).
+ 6. bool is an int in Python, so it is tested first (True must not canonicalize as 1).
  7. Surrogates: a high surrogate followed by a low one is the astral character it encodes and is emitted as UTF-8;
     any other code point in D800-DFFF is lone and raises.
  8. Integers: JSON numbers are IEEE-754 doubles, so an int is written as the double it would be (10**21 gives "1e+21")
@@ -51,7 +51,7 @@ def _sort_key(key: str) -> bytes:
     """UTF-16 code-unit order, as RFC 8785 §3.2.3 requires.
 
     Big-endian UTF-16 bytes compare in code-unit order, and a prefix sorts first. `surrogatepass` lets a key holding a lone
-    surrogate be sorted, so it fails later with the canonicaliser's lone-surrogate error rather than an encoding error here."""
+    surrogate be sorted, so it fails later with the canonicalizer's lone-surrogate error rather than an encoding error here."""
     return key.encode("utf-16-be", "surrogatepass")
 
 
@@ -127,7 +127,7 @@ def _es_number(x: float) -> str:
 
 
 def _int_number(v: int) -> str:
-    """Canonicalise a Python int as the IEEE-754 double RFC 8785 says numbers are; raises if it is not exactly representable."""
+    """Canonicalize a Python int as the IEEE-754 double RFC 8785 says numbers are; raises if it is not exactly representable."""
     try:
         as_double = float(v)
     except OverflowError:
@@ -135,13 +135,13 @@ def _int_number(v: int) -> str:
     if int(as_double) != v:
         raise ValueError(
             f"JCS: integer {v} is not exactly representable as an IEEE-754 double "
-            "(RFC 8785 numbers are doubles); canonicalising it would silently sign a different value"
+            "(RFC 8785 numbers are doubles); canonicalizing it would silently sign a different value"
         )
     return _es_number(as_double)
 
 
 def jcs_canonicalize(value: Any) -> str:
-    """Canonicalise a JSON value to its RFC 8785 form. Raises on non-JSON input."""
+    """Canonicalize a JSON value to its RFC 8785 form. Raises on non-JSON input."""
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -162,7 +162,7 @@ def jcs_canonicalize(value: Any) -> str:
                 raise TypeError(f"JCS: object keys must be strings, got {type(k).__name__}")
         keys = sorted(value, key=_sort_key)
         return "{" + ",".join(f"{_json_string(k)}:{jcs_canonicalize(value[k])}" for k in keys) + "}"
-    raise TypeError(f"JCS: cannot canonicalise type {type(value).__name__}")
+    raise TypeError(f"JCS: cannot canonicalize type {type(value).__name__}")
 
 
 def jcs_bytes(value: Any) -> bytes:

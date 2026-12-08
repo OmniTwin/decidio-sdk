@@ -26,17 +26,27 @@ export interface DemoGate {
 }
 
 export interface DemoGateOptions {
-  /** Base URL of the hosted relay; null = offline (terminal-only). Default: the lab's API (decidio-api.onrender.com) - the demo's relay stays on the lab. */
+  /** Base URL of the hosted relay; null = offline (terminal-only). Default: Decidio's production API (https://mcp.decidioai.com). */
   relayBase?: string | null;
   /** Milliseconds to wait for the relay on each call. */
   relayTimeoutMs?: number;
+}
+
+/** Decidio's production API: the demo's relay when nothing else is named. */
+export const DEMO_RELAY_DEFAULT = "https://mcp.decidioai.com";
+/** Where the local demo's relay is: `override` (DECIDIO_DEMO_RELAY_URL) when it is set - an empty value means offline,
+ *  terminal-only - else the Decidio API this run targets, so production's demo uses production's relay, the lab's the lab's,
+ *  and a self-hosted Decidio its own (one without a relay answers 404, and the tour runs terminal-only). PURE. */
+export function demoRelayBase(api: string = DEMO_RELAY_DEFAULT, override?: string): string | null {
+  if (override !== undefined) return override.trim() ? override.trim().replace(/\/+$/, "") : null;
+  return api.replace(/\/+$/, "");
 }
 
 const DECISION_ID = "D-DEMO-1";
 const D_NUMBER = "D·0001";
 
 export async function startDemoGate(opts: DemoGateOptions = {}): Promise<DemoGate> {
-  const relayBase = opts.relayBase === undefined ? "https://decidio-api.onrender.com" : opts.relayBase;
+  const relayBase = opts.relayBase === undefined ? demoRelayBase() : opts.relayBase;
   const relayTimeoutMs = opts.relayTimeoutMs ?? 2000;
   const issuerKey = generateKeyPairSync("ed25519");
   const issuerRaw = Buffer.from(issuerKey.publicKey.export({ format: "der", type: "spki" })).subarray(-32);

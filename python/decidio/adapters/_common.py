@@ -41,7 +41,7 @@ def assert_authorize_verdict(auth: Any, fallback_id: str = "unknown") -> AuthRes
     error_id = raw_id if isinstance(raw_id, str) and raw_id else fallback_id
     if decision not in AUTHORIZE_VERDICTS:
         raise DecidioBlocked(
-            f"unrecognised authorization verdict {decision!r} - refusing to execute. The gate answers "
+            f"unrecognized authorization verdict {decision!r} - refusing to execute. The gate answers "
             f"{' | '.join(AUTHORIZE_VERDICTS)}; anything else means this SDK version does not understand the "
             f"decision (upgrade the decidio package), and an answer you do not understand is never permission.",
             error_id,

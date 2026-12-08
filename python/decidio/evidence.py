@@ -114,7 +114,7 @@ def read_confirm_response(body: Any, signed: bool = False, captured: Any = None,
             "execution_confirmed": False,
             "confirmation_retryable": False,
             "report_journalled": bool(journalled),
-            "diagnostic": f"the gate reported an evidence tier this SDK does not recognise ({tier!r}) - refusing to treat it as evidence. Upgrade the decidio package; your action DID run, and " + retry,
+            "diagnostic": f"the gate reported an evidence tier this SDK does not recognize ({tier!r}) - refusing to treat it as evidence. Upgrade the decidio package; your action DID run, and " + retry,
         }
 
 

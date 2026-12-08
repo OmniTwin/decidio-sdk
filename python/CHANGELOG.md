@@ -6,6 +6,15 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.26.0 - US spelling, and the version moves with @decidio/sdk (2026-12-08)
+
+- **Messages and documentation use US spelling** (organization, recognize, behavior, license). The words are the same
+  otherwise. Code that matches the text of a message should match the US spelling: `unrecognized authorization verdict`,
+  `does not recognize`, `canonicalize`.
+- `https://decidio-prod-api.onrender.com` counts as production: links from the command line open `app.decidioai.com`.
+- The first-run question (Production or Staging) and `quickstart --demo` are in `@decidio/sdk` only.
+- Upgrade: code that matches a message's text should match the US spelling.
+
 ## 0.25.0 - the version moves with @decidio/sdk (2026-12-06)
 
 - No change to how the Python SDK behaves.

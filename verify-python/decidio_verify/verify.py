@@ -9,7 +9,7 @@ package and runs this same module as `python -m decidio.verify` and `python -m d
 
 THE RECEIPT FORMAT is a W3C Verifiable Credential secured with a `DataIntegrityProof` using the `eddsa-jcs-2022`
 cryptosuite (Data Integrity EdDSA Cryptosuites v1.0, W3C Recommendation, 15 May 2025). Verifying it needs only SHA-256,
-Ed25519, base58 and RFC 8785 canonicalisation (`decidio_verify.jcs`).
+Ed25519, base58 and RFC 8785 canonicalization (`decidio_verify.jcs`).
 
 WHAT THIS CHECKS, in this order (the order decides which reason you get back, and it is the same in the npm verifier,
 @decidio/verify, so both give the same answer about the same file):

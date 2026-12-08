@@ -27,4 +27,4 @@ __all__ = [
     "KNOWN_ISSUERS", "built_in_anchor", "pin_required_message",
     "jcs_bytes", "jcs_canonicalize",
 ]
-__version__ = "0.25.0"
+__version__ = "0.26.0"

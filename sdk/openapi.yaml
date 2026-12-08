@@ -5,7 +5,7 @@
 openapi: 3.1.0
 info:
   title: Decidio Agent Gate
-  version: 0.25.0   # tracks the SDK release
+  version: 0.26.0   # tracks the SDK release
   description: >
     Authorize an AI-agent action (proceed | route | block), confirm the captured outcome, and
     receive the signed resume webhook when a routed action is decided. Every outcome seals a
@@ -270,7 +270,7 @@ components:
     ConfirmResponse:
       type: object
       description: >
-        What the gate actually recorded. The SDK treats an unrecognised `confirmation` as NOT
+        What the gate actually recorded. The SDK treats an unrecognized `confirmation` as NOT
         evidence (closed enum, fail-closed), so adding a tier here is a breaking change for older
         clients by design — they refuse to interpret what they do not understand rather than
         guess.
@@ -476,7 +476,7 @@ paths:
         "409":
           description: >
             `NOT_OPEN` - a decision already stands (or it was already withdrawn); `state` is the derived state, so
-            an approval that landed in the last moment is honoured. `SHARED_REQUEST` - another caller is waiting on
+            an approval that landed in the last moment is honored. `SHARED_REQUEST` - another caller is waiting on
             this same request; nothing changed (no `state`), and a person still decides it.
           content:
             application/json:

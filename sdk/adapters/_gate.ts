@@ -22,7 +22,7 @@ export function assertAuthorizeVerdict(auth: unknown, fallbackDecisionId = "unkn
   const decisionId = typeof a?.decisionId === "string" && a.decisionId ? a.decisionId : fallbackDecisionId;
   if (!a || !(AUTHORIZE_VERDICTS as readonly string[]).includes(a.decision as string)) {
     throw new DecidioBlockedError(
-      `unrecognised authorization verdict ${JSON.stringify(a?.decision ?? null)} — refusing to execute. The gate answers ${AUTHORIZE_VERDICTS.join(" | ")}; anything else means this SDK version does not understand the decision (upgrade @decidio/sdk), and an answer you do not understand is never permission.`,
+      `unrecognized authorization verdict ${JSON.stringify(a?.decision ?? null)} — refusing to execute. The gate answers ${AUTHORIZE_VERDICTS.join(" | ")}; anything else means this SDK version does not understand the decision (upgrade @decidio/sdk), and an answer you do not understand is never permission.`,
       decisionId,
     );
   }

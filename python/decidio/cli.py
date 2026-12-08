@@ -610,7 +610,7 @@ def _frame_width(rows) -> int:
 def _block(n: str, title: str, rows, tone: Optional[str] = None) -> None:
     """One framed step block: a numbered heading, then rows (wrapped at word boundaries inside the frame). The tone paints
     the frame and its title only: orange = the choice to make, green = the outcome went the run's way,
-    red = a rejection. 256-colour orange, yellow on a 16-colour terminal; nothing under NO_COLOR or a pipe."""
+    red = a rejection. 256-color orange, yellow on a 16-color terminal; nothing under NO_COLOR or a pipe."""
     if tone == "choice":
         tint = "38;5;208" if ("256" in (os.environ.get("TERM") or "") or os.environ.get("COLORTERM") or os.environ.get("WT_SESSION")) else "33"
     else:
@@ -663,6 +663,7 @@ def _app_url_for(api, override=None):
         "https://mcp-staging.decidioai.com": "https://staging.decidioai.com",
         "https://mcp.decidioai.com": "https://app.decidioai.com",
         "https://api.decidioai.com": "https://app.decidioai.com",
+        "https://decidio-prod-api.onrender.com": "https://app.decidioai.com",
     }.get(base, base)
 
 
@@ -818,10 +819,10 @@ _STORE_HOST_LABELS = _re_did.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]
 
 def _issuer_store_key(url: str) -> str:
     """The issuer store's key for a Decidio address: its origin (scheme + lowercased host + non-default port), by a
-    RESTRICTED parser that FAILS CLOSED, identically to the TS twin issuerStoreKey. It deliberately does NOT canonicalise
+    RESTRICTED parser that FAILS CLOSED, identically to the TS twin issuerStoreKey. It deliberately does NOT canonicalize
     the way a browser URL does: keying `https://%64ecidio-api.onrender.com` (or an IDN / numeric-shorthand / backslash
     spelling) by the real host would let a planted store entry under such a spelling be trusted AS the real host - and TS,
-    on `new URL().origin`, DID canonicalise these, so the two SDKs also disagreed. Now both accept only a bare http(s)://,
+    on `new URL().origin`, DID canonicalize these, so the two SDKs also disagreed. Now both accept only a bare http(s)://,
     an ASCII-label host or a bracketed real IP literal as an origin; anything else keys as its trimmed lowercased self,
     which cannot equal a real origin and so is never mistaken for one. Both SDKs are tested on the same cases."""
     raw = url.strip()
@@ -1622,7 +1623,7 @@ def cmd_approvals(sub: Optional[str], rid: Optional[str], reason: Optional[str],
                 return 1
             sig = body.get("resumeSignal") if isinstance(body, dict) else None
 
-            print(f"✔ {'approved' if sub == 'approve' else 'rejected'} {rid}" + (f" — agent signalled ({'ok' if sig.get('ok') else sig.get('error')})" if sig else ""))
+            print(f"✔ {'approved' if sub == 'approve' else 'rejected'} {rid}" + (f" — agent signaled ({'ok' if sig.get('ok') else sig.get('error')})" if sig else ""))
 
 
 

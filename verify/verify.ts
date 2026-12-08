@@ -41,7 +41,7 @@ export function jcsCanonicalize(value: unknown): string {
     for (const k of keys) assertNoLoneSurrogate(k);
     return `{${keys.map((k) => `${JSON.stringify(k)}:${jcsCanonicalize(obj[k])}`).join(",")}}`;
   }
-  throw new Error(`JCS: cannot canonicalise type ${typeof value}`);
+  throw new Error(`JCS: cannot canonicalize type ${typeof value}`);
 }
 const jcsBytes = (v: unknown) => Buffer.from(jcsCanonicalize(v), "utf8");
 
@@ -78,7 +78,7 @@ function hashData(unsecuredDocument: Record<string, unknown>, proofConfig: Recor
  *  Purely informational, and deliberately named for what it is: a snapshot taken AT SEAL TIME.
  *  A receipt for an approved, executed action can still read `result: routed_to_human` with
  *  `confirmation: pending`, because confirmation arrives AFTER the seal and a sealed record is
- *  immutable, so it is never written back. That is correct behaviour, not staleness — but "VALID"
+ *  immutable, so it is never written back. That is correct behavior, not staleness — but "VALID"
  *  reads as "approved and executed" unless the boundary is stated, so these fields are surfaced
  *  rather than left in the JSON for the reader to infer. */
 export interface SealedState {
@@ -103,7 +103,7 @@ export interface VerifyResult {
   dNumber?: string | null;
   prevHash?: string | null;
   reason?: string;
-  /** Present when `recordCanonical` parsed and carried recognisable authority fields. Absent is
+  /** Present when `recordCanonical` parsed and carried recognizable authority fields. Absent is
    *  not an error — receipts of other kinds legitimately lack them. */
   sealedState?: SealedState;
 }

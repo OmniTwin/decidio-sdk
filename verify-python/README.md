@@ -60,7 +60,7 @@ Exit codes: `0` all verified, `1` verification failed or a file was unreadable, 
 Not in this package yet: the npm verifier's policy-check and bound-request proofs (`verifyCheckEntry`,
 `verifyCheckComplete`, `verifyBoundRequest`). Use `@decidio/verify` for those.
 
-## Licence
+## License
 Apache-2.0 (see `LICENSE` and `NOTICE`). Anyone may check a receipt. "Decidio" is a trademark of OmniTwin
 Technologies Inc.
 

@@ -65,7 +65,7 @@ export class DecidioHttpError extends Error {
  *  All four copies tested truthiness only, so `"   "` passed every one of them: the blocking path
  *  would poll `/agent/status/%20%20%20`, the durable path would park under a whitespace key, and
  *  the confirmation would attest a decision nobody can look up. Control characters are refused for
- *  the same reason a reason-string is sanitised — an id goes into a URL path, a filename and an
+ *  the same reason a reason-string is sanitized — an id goes into a URL path, a filename and an
  *  audit line. Nothing is silently trimmed: an id that needs trimming is not the id the server
  *  sent, and quietly rewriting an identifier is how two systems end up disagreeing about which
  *  decision they mean. */

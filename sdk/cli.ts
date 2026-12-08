@@ -16,7 +16,7 @@ import { hardenFile } from "./resume.js";
 import { withApproval, DecidioRateLimitError, DecidioRejectedError, DecidioTimeoutError, DecidioHttpError, DecidioNetworkError, didFromPrivateKey, checkApproval, claimApproval, newClaimKey, requestCommitment, signConfirm, buildConfirmBody, readConfirmResponse, bindingMaterial, boundScope, idempotencyKey, decisionUrl, decisionIdProblem, unansweredOf, UNANSWERED_WORDS, type GuardConfig, type ProtectedExecution, type ApprovalContext, type DecisionStatus } from "./index.js";
 import { gateAuthorize, gateAuthorizeTwinAware, adapterRequest, type GateAuth } from "./adapters/_gate.js";
 import { verifyReceipt, runVerify, pinRequiredMessage, builtInAnchor, KNOWN_ISSUERS } from "@decidio/verify";
-import { startDemoGate } from "./demo-gate.js";
+import { demoRelayBase, startDemoGate } from "./demo-gate.js";
 
 const VERSION: string = (() => {
   try { return createRequire(import.meta.url)("../package.json").version; } catch { return "unknown"; }
@@ -55,7 +55,8 @@ if (ARGV_TAIL[0] === "hook" && !LOCKED && process.env.DECIDIO_HOOK_CWD) {
   catch { if (ARGV_TAIL[1] === "pretool") { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Decidio hook: can't enter the project folder - refusing this tool call (fail closed). Nothing ran." } }) + "\n"); process.exit(0); } }
 }
 const HOOK_STARTED_AT = (() => { const t = Number(process.env.DECIDIO_HOOK_STARTED_AT); return Number.isFinite(t) && t > 0 && t <= Date.now() ? t : Date.now() - 10_000; })();
-const OFFLINE_CMD = ["verify", "--version", "-v", "-V", "version", undefined].includes(ARGV_TAIL[0])
+const BARE_FORK = ARGV_TAIL[0] === undefined && !!(process.stdin.isTTY && process.stdout.isTTY);
+const OFFLINE_CMD = (["verify", "--version", "-v", "-V", "version"].includes(ARGV_TAIL[0] ?? "") || (ARGV_TAIL[0] === undefined && !BARE_FORK))
   || wantsHelp(ARGV_TAIL[0]) || wantsHelp(ARGV_TAIL[1]) || helpFlagAnywhere(ARGV_TAIL);
 if (!OFFLINE_CMD && !LOCKED) {
   readEnvFile();
@@ -83,6 +84,8 @@ export const DEFAULT_API = "https://mcp.decidioai.com";
 export const LAB_API = "https://mcp-staging.decidioai.com";
 const LAB_ORIGINS: ReadonlySet<string> = new Set([LAB_API, "https://decidio-api.onrender.com"]);
 export const isLabApi = (url: string): boolean => LAB_ORIGINS.has(url.replace(/\/$/, "").toLowerCase());
+const PRODUCTION_ORIGINS: ReadonlySet<string> = new Set([DEFAULT_API, "https://api.decidioai.com", "https://decidio-prod-api.onrender.com"]);
+export const isProductionApi = (url: string): boolean => PRODUCTION_ORIGINS.has(url.replace(/\/$/, "").toLowerCase());
 let API = (LOCKED ? LOCKED_API ?? DEFAULT_API : process.env.DECIDIO_API_URL ?? DEFAULT_API).replace(/\/$/, "");
 const COMPUTER = "*";
 const EVERY_PROJECT = "every project";
@@ -104,7 +107,7 @@ function inCodexShell(): boolean { return !!(process.env.CODEX_THREAD_ID || proc
 function inCursorShell(): boolean { return !!(process.env.CURSOR_AGENT || process.env.CURSOR_CONVERSATION_ID) && !process.env.CLAUDECODE && !inCodexShell(); }
 function shellHost(): "codex" | "cursor" | null { return inCodexShell() ? "codex" : inCursorShell() ? "cursor" : null; }
 let CREDS_FROM: "shell" | ".env" | "connection" | null = SHELL_ENV.DECIDIO_API_TOKEN ? "shell" : process.env.DECIDIO_API_TOKEN ? ".env" : null;
-if (!OFFLINE_CMD && !["init", "quickstart", "login", "logout", "phone"].includes(ARGV_TAIL[0] ?? "") && !process.env.DECIDIO_API_TOKEN && !process.env.DECIDIO_AGENT_ID) {
+if (!OFFLINE_CMD && !BARE_FORK && !["init", "quickstart", "login", "logout", "phone"].includes(ARGV_TAIL[0] ?? "") && !process.env.DECIDIO_API_TOKEN && !process.env.DECIDIO_AGENT_ID) {
   const c = activeConnection(projectRoot(), API);
   if (c) { promoteConnection(c); CREDS_FROM = "connection"; }
 }
@@ -389,6 +392,7 @@ export function appUrlFor(api: string, override: string | undefined = process.en
     "https://mcp-staging.decidioai.com": "https://staging.decidioai.com",
     "https://mcp.decidioai.com": "https://app.decidioai.com",
     "https://api.decidioai.com": "https://app.decidioai.com",
+    "https://decidio-prod-api.onrender.com": "https://app.decidioai.com",
   };
   return known[base] ?? base;
 }
@@ -668,14 +672,19 @@ export function defaultAgentId(dir: string = process.cwd()): string {
   return slug || "my-agent";
 }
 
-type ForkPick = { kind: "demo" } | { kind: "tour" } | { kind: "init"; agentId: string } | { kind: "logout" } | { kind: "phone" } | { kind: "stop"; code: number };
-async function firstRunFork(signedInAs: string | null = null): Promise<ForkPick> {
-  const pick = async (prompt: string, ok: RegExp): Promise<string> => {
+type ForkPick = { kind: "demo" } | { kind: "tour" } | { kind: "init"; agentId: string } | { kind: "login" } | { kind: "logout" } | { kind: "phone" } | { kind: "stop"; code: number };
+type ForkAsk = (prompt: string, ok: RegExp) => Promise<string>;
+async function firstRunFork(): Promise<ForkPick> {
+  const pick: ForkAsk = async (prompt, ok) => {
     let a = "";
     for (let i = 0; i < 3 && !ok.test(a); i++) a = (await ask(i === 0 ? "  › " : `   Please answer ${prompt}: `)).trim().toLowerCase();
     return ok.test(a) ? a : "";
   };
   log("");
+  if (!(await chooseEnvironment(pick))) return { kind: "stop", code: 1 };
+  const stored = process.env.DECIDIO_SESSION_TOKEN ? null : loadSession();
+  const signedInAs: string | null = process.env.DECIDIO_SESSION_TOKEN ? "" : stored ? stored.email ?? "" : null;
+  if (isProductionApi(API)) return productionMenu(pick, signedInAs);
   if (signedInAs !== null) {
     log(`  Signed in${signedInAs ? ` as ${signedInAs}` : ""} on this computer.`);
   } else {
@@ -691,7 +700,7 @@ async function firstRunFork(signedInAs: string | null = null): Promise<ForkPick>
   }
   log("");
   log(`  What next?   ${dim("[1/2/3/4]")}`);
-  log(`    ${bold("1")}   ${isLabApi(API) ? "the two-minute tour against your lab workspace     " : "the two-minute tour on Decidio's lab (invite-only)"} ${dim("npx @decidio/sdk quickstart")}`);
+  log(`    ${bold("1")}   ${isLabApi(API) ? "the two-minute tour against your lab workspace" : "the two-minute tour against your workspace    "}      ${dim("npx @decidio/sdk quickstart")}`);
   log(`    ${bold("2")}   wire up your own agent now (register, token, .env)  ${dim("npx @decidio/sdk init <agentId>")}`);
   log(`    ${bold("3")}   sign out of this computer                           ${dim("npx @decidio/sdk logout")}`);
   log(`    ${bold("4")}   put Decidio on your phone (scan a QR here)          ${dim("npx @decidio/sdk phone")}`);
@@ -700,6 +709,61 @@ async function firstRunFork(signedInAs: string | null = null): Promise<ForkPick>
   if (b === "1") { log(`  → running: npx @decidio/sdk quickstart   ${dim("(signed in - it will not ask again)")}`); log(""); return { kind: "tour" }; }
   if (b === "3") { log(`  → running: npx @decidio/sdk logout`); log(""); return { kind: "logout" }; }
   if (b === "4") { log(`  → running: npx @decidio/sdk phone`); log(""); return { kind: "phone" }; }
+  return askAgentName();
+}
+
+async function chooseEnvironment(pick: ForkAsk): Promise<boolean> {
+  if (process.env.DECIDIO_API_URL !== undefined || ["DECIDIO_SESSION_TOKEN", "DECIDIO_API_TOKEN", "DECIDIO_AGENT_KEY"].some((k) => (process.env[k] ?? "").trim())) return true;
+  const held = storedSessionHost();
+  if (held) {
+    if (held !== API) { enterHost(held); keepHostInEnv(held); }
+    return true;
+  }
+  log(`  Which Decidio?   ${dim("[1/2]")}`);
+  log(`    ${bold("1")}   Production                                          ${dim(DEFAULT_API)}`);
+  log(`    ${bold("2")}   Staging (invite only)                               ${dim(LAB_API)}`);
+  const a = await pick("1 or 2", /^[12]$/);
+  if (!a) { log(`  No answer — nothing was done. Run npx @decidio/sdk again when you are ready.`); return false; }
+  if (a === "1") { log(`  → Production`); return true; }
+  enterLab();
+  log(`  → Staging (invite only)`);
+  keepHostInEnv(LAB_API);
+  return true;
+}
+function enterHost(url: string): void { API = url.replace(/\/+$/, ""); process.env.DECIDIO_API_URL = API; APP_URL = appUrlFor(API); APP_URL_OVERRIDDEN = APP_URL !== appUrlFor(API, ""); }
+function keepHostInEnv(url: string): void {
+  if (envUnreadable) { log(`  ${dim(`this folder's .env can't be read, so it was left alone - set DECIDIO_API_URL=${url} for the next commands`)}`); return; }
+  try { upsertEnv({ DECIDIO_API_URL: url }); log(`  ${dim(`DECIDIO_API_URL=${url} is in this folder's .env, so the next commands here use it too`)}`); }
+  catch (e: any) { log(`  ${dim(`couldn't write this folder's .env (${e?.message ?? e}) - set DECIDIO_API_URL=${url} for the next commands`)}`); }
+}
+function storedSessionHost(): string | null {
+  try {
+    const s: any = JSON.parse(readFileSync(sessionFile(), "utf8"));
+    if (!s || s.v !== 1 || typeof s.token !== "string" || !s.token || typeof s.api !== "string" || !APP_URL_SHAPE.test(s.api)) return null;
+    if (!(new Date(String(s.expiresAt)).getTime() > Date.now())) return null;
+    if (s.terminal && s.terminal !== terminalId()) return null;
+    return s.api.replace(/\/+$/, "");
+  } catch { return null; }
+}
+
+async function productionMenu(pick: ForkAsk, signedInAs: string | null): Promise<ForkPick> {
+  const signedIn = signedInAs !== null;
+  if (signedIn) log(`  Signed in${signedInAs ? ` as ${signedInAs}` : ""} on this computer.`);
+  log(`  What would you like to do?   ${dim("[1/2/3/4]")}`);
+  log(`    ${bold("1")}   the local demo on this machine, no account          ${dim("npx @decidio/sdk quickstart --demo")}`);
+  log(`    ${bold("2")}   wire up your own agent (register, token, .env)      ${dim("npx @decidio/sdk init <agentId>")}`);
+  log(`    ${bold("3")}   put Decidio on your phone (scan a QR here)          ${dim("npx @decidio/sdk phone")}`);
+  log(`    ${bold("4")}   ${signedIn ? "sign out of this computer                       " : "sign in                                         "}    ${dim(`npx @decidio/sdk ${signedIn ? "logout" : "login"}`)}`);
+  if (!signedIn) log(dim(`        2 and 3 sign you in first`));
+  const b = await pick("1, 2, 3 or 4", /^[1234]$/);
+  if (!b) { log(`  No answer — nothing was done. Run any command above when you are ready.`); return { kind: "stop", code: 1 }; }
+  if (b === "1") { log(`  → running: npx @decidio/sdk quickstart --demo`); log(""); return { kind: "demo" }; }
+  if (b === "3") { log(`  → running: npx @decidio/sdk phone`); log(""); return { kind: "phone" }; }
+  if (b === "4") { log(`  → running: npx @decidio/sdk ${signedIn ? "logout" : "login"}`); log(""); return { kind: signedIn ? "logout" : "login" }; }
+  return askAgentName();
+}
+
+async function askAgentName(): Promise<ForkPick> {
   const here = readEnvFile();
   if (["DECIDIO_AGENT_KEY", "DECIDIO_API_TOKEN"].some((k) => (here[k] ?? "").trim()) && here.DECIDIO_AGENT_ID) {
     const tour = /^quickstart-/.test(here.DECIDIO_AGENT_ID);
@@ -718,7 +782,20 @@ async function firstRunFork(signedInAs: string | null = null): Promise<ForkPick>
   log("");
   return { kind: "init", agentId };
 }
-const forkApplies = (): boolean => !!(process.stdin.isTTY && process.stdout.isTTY) && !process.env.DECIDIO_SESSION_TOKEN && !loadSession();
+async function runForkPick(pick: ForkPick, qopts: QuickstartOpts = {}): Promise<number> {
+  if (pick.kind === "stop") return pick.code;
+  if (pick.kind === "login") return cmdLogin();
+  if (pick.kind === "logout") return cmdLogout();
+  if (pick.kind === "phone") return cmdPhone();
+  if (pick.kind === "init") return cmdInit(pick.agentId, {});
+  return cmdQuickstart({ ...qopts, demo: pick.kind === "demo" });
+}
+const forkApplies = (): boolean => {
+  if (!(process.stdin.isTTY && process.stdout.isTTY) || process.env.DECIDIO_SESSION_TOKEN) return false;
+  if (process.env.DECIDIO_API_URL !== undefined) return !loadSession();
+  const held = storedSessionHost();
+  return !(held && isLabApi(held));
+};
 
 async function cmdLogin(emailArg?: string): Promise<number> {
   try { assertSafeTransport(API, true); } catch { err(`✘ refusing to send workspace credentials over plaintext http to ${API}.`); return 1; }
@@ -955,7 +1032,7 @@ async function cmdDoctor(): Promise<number> {
     let derived: string | undefined;
     try { derived = didFromPrivateKey((process.env.DECIDIO_AGENT_KEY || env.DECIDIO_AGENT_KEY)!); } catch { }
     if (!derived) line(false, "signing key: PRESENT BUT UNREADABLE — DECIDIO_AGENT_KEY is not a valid Ed25519 private key. Re-run `npx @decidio/sdk init` (its public half is what Decidio registered).");
-    else if (derived !== storedDid) line(false, `signing key: DOES NOT MATCH this agent's DID — the key here derives ${derived}, but .env registers ${storedDid}. Signed requests will not be recognised as this agent (auto-approve and application_confirmed evidence will both fail). Restore the original key, or re-run \`npx @decidio/sdk init\` to register a fresh one.`);
+    else if (derived !== storedDid) line(false, `signing key: DOES NOT MATCH this agent's DID — the key here derives ${derived}, but .env registers ${storedDid}. Signed requests will not be recognized as this agent (auto-approve and application_confirmed evidence will both fail). Restore the original key, or re-run \`npx @decidio/sdk init\` to register a fresh one.`);
     else log("✔ signing key: set and MATCHES the registered DID — the agent can prove its identity, making it ELIGIBLE for policy auto-approve. Whether a rule matches is your workspace policy's decision; with no matching rule every request routes to a human (routing-by-default - a block is different: a named rule, or the universal backstop when no active policy governs agents at all).");
   }
   else warn("signing key: MISSING (DECIDIO_AGENT_KEY/DID) — the agent can't prove identity, so EVERY request routes to a human. Run `npx @decidio/sdk init` to generate one.");
@@ -1047,7 +1124,7 @@ async function cmdApprovals(sub: string | undefined, id: string | undefined, rea
         log(`  See its sealed record: npx @decidio/sdk receipt ${id}`);
         return 1;
       }
-      log(`✔ ${sub === "approve" ? "approved" : "rejected"} ${id}${r.body?.resumeSignal ? ` — agent signalled (${r.body.resumeSignal.ok ? "ok" : r.body.resumeSignal.error})` : ""}`);
+      log(`✔ ${sub === "approve" ? "approved" : "rejected"} ${id}${r.body?.resumeSignal ? ` — agent signaled (${r.body.resumeSignal.ok ? "ok" : r.body.resumeSignal.error})` : ""}`);
       if (reason) {
         log(`  reason sent verbatim: ${JSON.stringify(reason)}`);
         log(`  (it seals immutably; personal or sensitive values are tokenized at rest, so the`);
@@ -1292,7 +1369,7 @@ async function cmdQuickstart(opts: QuickstartOpts = {}): Promise<number> {
     err(`  Drop --keep-agent, or run the hosted tour (npx @decidio/sdk quickstart) where --keep-agent keeps a real agent + token.`);
     return 2;
   }
-  const relayBase = SHELL_ENV.DECIDIO_DEMO_RELAY_URL === undefined ? "https://decidio-api.onrender.com" : (SHELL_ENV.DECIDIO_DEMO_RELAY_URL || null);
+  const relayBase = demoRelayBase(API, SHELL_ENV.DECIDIO_DEMO_RELAY_URL);
   const gate = await startDemoGate({ relayBase });
   enterDemo(gate.url);
   const origin = process.cwd();
@@ -4216,7 +4293,7 @@ async function hookHold(cfg: GuardConfig, decisionId: string, holdMs: number, si
   return { status, lastError };
 }
 
-const ORGANISATION_KEEPS_ON = "Your organisation keeps Decidio on for every session.";
+const ORGANISATION_KEEPS_ON = "Your organization keeps Decidio on for every session.";
 const GUARD_PAUSE_HOURS = 12;
 export function guardWords(prompt: unknown): "pause" | "start" | "check" | "help" | "status" | null {
   if (typeof prompt !== "string") return null;
@@ -5223,7 +5300,7 @@ function decidioHooksJson(runner: string): Record<string, unknown[]> {
 function cmdHookManagedSettings(): number {
   process.stdout.write(JSON.stringify({ hooks: decidioHooksJson(`npx -y @decidio/sdk@${VERSION}`) }, null, 2) + "\n");
   for (const line of [
-    "Decidio hooks for Claude Code's managed settings (stdout above). Merge the \"hooks\" block into your organisation's managed settings:",
+    "Decidio hooks for Claude Code's managed settings (stdout above). Merge the \"hooks\" block into your organization's managed settings:",
     "  macOS   /Library/Application Support/ClaudeCode/managed-settings.json  (or the MDM profile domain com.anthropic.claudecode)",
     "  Linux   /etc/claude-code/managed-settings.json   (WSL too)",
     "  Windows C:\\Program Files\\ClaudeCode\\managed-settings.json  (or HKLM\\SOFTWARE\\Policies\\ClaudeCode, value \"Settings\")",
@@ -5295,8 +5372,8 @@ export function deviceProfileOutranks(o: { platform?: string; user?: string; exi
 export function profileOutrankWords(v: "outranked" | "unknown", lockMade: boolean): string[] {
   return [
     v === "outranked"
-      ? `⚠ ${lockMade ? "Decidio's lock is on this computer but won't hold" : "A lock here wouldn't hold"}: your organisation's Claude Code profile (device management, com.anthropic.claudecode) takes precedence over Claude Code's managed-settings folder, so Claude Code doesn't read the lock.`
-      : `⚠ Your organisation has a Claude Code profile on this computer (device management, com.anthropic.claudecode) that couldn't be read. If it holds any setting, it takes precedence over Claude Code's managed-settings folder and ${lockMade ? "the lock here doesn't hold" : "a lock here wouldn't hold"}.`,
+      ? `⚠ ${lockMade ? "Decidio's lock is on this computer but won't hold" : "A lock here wouldn't hold"}: your organization's Claude Code profile (device management, com.anthropic.claudecode) takes precedence over Claude Code's managed-settings folder, so Claude Code doesn't read the lock.`
+      : `⚠ Your organization has a Claude Code profile on this computer (device management, com.anthropic.claudecode) that couldn't be read. If it holds any setting, it takes precedence over Claude Code's managed-settings folder and ${lockMade ? "the lock here doesn't hold" : "a lock here wouldn't hold"}.`,
     "  To lock Decidio here, your administrator adds Decidio's hooks to that profile (npx @decidio/sdk hook managed-settings prints them), or sets \"managedSourcesBehavior\": \"merge\" in it.",
   ];
 }
@@ -5406,14 +5483,14 @@ export function protectionFacts(): ProtectionFacts {
   const lock = profileText ? "mdm" : locks(dropIn) ? "file" : "none";
   const profile = lock === "file" && deviceProfileOutranks(user ? { user } : {}) === "outranked";
   const strict = lock === "mdm" ? !!profileText?.includes("failIfUnavailable") : (() => { try { return JSON.parse(dropIn ?? "{}")?.sandbox?.enabled === true; } catch { return false; } })();
-  return { platform, lock, outranked: profile ? "Your organisation's Claude Code profile (device management, com.anthropic.claudecode)" : null, claudeAdmin: claude ? notRootOwned(claude) === null : null, strict };
+  return { platform, lock, outranked: profile ? "Your organization's Claude Code profile (device management, com.anthropic.claudecode)" : null, claudeAdmin: claude ? notRootOwned(claude) === null : null, strict };
 }
 export function lockWindowsWords(version: string): string[] {
   return [
     "Decidio's lock for Claude Code on Windows (stdout): deploy it through device management. It holds when:",
     `  1. the SDK is installed where only an administrator can change it, from an administrator prompt: npm install --prefix "${lockWin32Install()}\\${version}" --ignore-scripts --no-save @decidio/sdk@${version} (never under ProgramData: people can add files there);`,
     "  2. Node is installed for all users (C:\\Program Files\\nodejs\\node.exe, the path in the document);",
-    "  3. the document reaches Claude Code through the source your organisation already uses - only one is read: claude.ai's server-managed settings, else HKLM\\SOFTWARE\\Policies\\ClaudeCode (a REG_SZ value named Settings holding the whole document; Intune and Group Policy write it), else C:\\Program Files\\ClaudeCode\\managed-settings.d\\50-decidio-lock.json.",
+    "  3. the document reaches Claude Code through the source your organization already uses - only one is read: claude.ai's server-managed settings, else HKLM\\SOFTWARE\\Policies\\ClaudeCode (a REG_SZ value named Settings holding the whole document; Intune and Group Policy write it), else C:\\Program Files\\ClaudeCode\\managed-settings.d\\50-decidio-lock.json.",
     "  Stronger: install Claude Code itself for all users under Program Files (first on PATH, the person's own copy removed; updates then come from IT), and for the sandbox, run Claude Code in WSL2 - add \"wslInheritsWindowsSettings\": true to the registry document and put the Linux lock's document (hook lock --print --strict, run inside WSL) there.",
     "  Managed, not contained: native Windows has no sandbox, and node's start-up variables are pinned empty by name - one a later Node adds isn't, until Decidio's next release pins it.",
   ];
@@ -5478,7 +5555,7 @@ async function cmdHookLock(o: { print: boolean; strict: boolean; policy?: string
   }
   if (!policy) { err(`✘ no workspace key: under sudo this computer's connection isn't the one read. Run it once without sudo (npx @decidio/sdk@${VERSION} hook lock${o.strict ? " --strict" : ""}) for the exact sudo line, or pass --policy. Nothing was locked.`); return 1; }
   const outranked = deviceProfileOutranks(SHELL_ENV.SUDO_USER ? { user: SHELL_ENV.SUDO_USER } : {}) === "outranked";
-  if (outranked) { err(`✘ Your organisation's Claude Code profile (device management, com.anthropic.claudecode) outranks the file this command writes (Claude Code reads only one managed source), so a lock here would never run. Put the document in that profile instead (npx @decidio/sdk@${VERSION} hook lock --print${o.strict ? " --strict" : ""}). Nothing was locked.`); return 1; }
+  if (outranked) { err(`✘ Your organization's Claude Code profile (device management, com.anthropic.claudecode) outranks the file this command writes (Claude Code reads only one managed source), so a lock here would never run. Put the document in that profile instead (npx @decidio/sdk@${VERSION} hook lock --print${o.strict ? " --strict" : ""}). Nothing was locked.`); return 1; }
   const nodeWeak = notRootOwned(node);
   if (nodeWeak) { err(`✘ Node (${node}) isn't the administrator's: ${nodeWeak} can be changed without sudo, so a hook run by it could be too. Install Node system-wide (owned by root) and run the lock with it.`); return 1; }
   const installed = lockInstallSdk(paths.install, node);
@@ -5490,7 +5567,7 @@ async function cmdHookLock(o: { print: boolean; strict: boolean; policy?: string
   writeFileSync(joinPath(dropDir, LOCK_DROPIN), JSON.stringify(doc, null, 2) + "\n", { mode: 0o644 });
   log(`✓ Decidio is locked on this computer${o.strict ? " (strict: Claude Code's sandbox on)" : ""}: Claude Code runs Decidio's hook from ${target}, as the administrator installed it, with ${hostOf(api)} and the workspace key ${policy} pinned - check it against your workspace's Agents page.`);
   log(`  ${joinPath(dropDir, LOCK_DROPIN)} - restart Claude Code to load it. Updates: cd / && sudo -H npx @decidio/sdk@<version> hook lock${o.strict ? " --strict" : ""}. To undo: cd / && sudo -H npx @decidio/sdk hook unlock.`);
-  log(`  Watch out: if your organisation uses claude.ai's server-managed settings, they outrank this file and it is never read - put the same document there (npx @decidio/sdk hook lock --print${o.strict ? " --strict" : ""}). \`npx @decidio/sdk doctor\` shows whether this computer's sessions run locked.`);
+  log(`  Watch out: if your organization uses claude.ai's server-managed settings, they outrank this file and it is never read - put the same document there (npx @decidio/sdk hook lock --print${o.strict ? " --strict" : ""}). \`npx @decidio/sdk doctor\` shows whether this computer's sessions run locked.`);
   log("  Claude Code now starts commands with LD_LIBRARY_PATH and LOCPATH empty (they could load other code before Decidio's hook). If a GPU or conda command needs it, set it in the command or your shell profile, not in Claude Code's settings.");
   log("  The lock holds while Claude Code itself is installed system-wide (owned by root): a copy in your user's folder can be replaced by the agent. And the environment Claude Code starts in (~/.bashrc, ~/.profile) stays your user's.");
   log(EMERGENCY_LOCK_WORDS);
@@ -6692,7 +6769,7 @@ function protectionSay(): ReturnType<typeof protectionScore> {
   const sc = protectionScore(protectionFacts(), VERSION);
   log(`${sc.tier === "weak" ? "•" : "✔"} Protection on this computer: ${sc.label}. ${sc.why}`);
   if (sc.next) log(dim(`  Next step: ${sc.next}`));
-  if (sc.tier !== "strong") log(dim("  If your organisation uses claude.ai's server-managed settings, they outrank every file here: put the lock's document there too. The Agents page shows each computer's score from its sessions."));
+  if (sc.tier !== "strong") log(dim("  If your organization uses claude.ai's server-managed settings, they outrank every file here: put the lock's document there too. The Agents page shows each computer's score from its sessions."));
   return sc;
 }
 async function connectLockOffer(c: StoredConnection): Promise<void> {
@@ -6741,7 +6818,7 @@ const versionBelow = (v: string, min: string): boolean => {
 const DECIDIO_PLUGIN = "decidio-approvals";
 const DECIDIO_SKILL_PLUGIN = "decidio";
 const DECIDIO_MARKETPLACE = "OmniTwin/decidio-plugins";
-export const DECIDIO_PLUGIN_OFFER = `To have Claude Code check your organisation's decisions in Decidio whenever they're relevant, add the Decidio plugin: /plugin marketplace add ${DECIDIO_MARKETPLACE} in Claude Code, then claude plugin install ${DECIDIO_SKILL_PLUGIN}@decidio`;
+export const DECIDIO_PLUGIN_OFFER = `To have Claude Code check your organization's decisions in Decidio whenever they're relevant, add the Decidio plugin: /plugin marketplace add ${DECIDIO_MARKETPLACE} in Claude Code, then claude plugin install ${DECIDIO_SKILL_PLUGIN}@decidio`;
 function decidioPluginEnabled(root: string, name: string = DECIDIO_PLUGIN): boolean {
   const home = process.platform === "win32" ? (SHELL_ENV.USERPROFILE ?? homedir()) : (SHELL_ENV.HOME ?? homedir());
   for (const f of [joinPath(root, ".claude", "settings.local.json"), joinPath(root, ".claude", "settings.json"), joinPath(home, ".claude", "settings.json")]) {
@@ -6816,7 +6893,7 @@ function ensurePackSkillsIgnored(): void {
 const yamlQuote = (s: string): string => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 export function packScopeLabel(scope: any): string | null {
   if (!scope || typeof scope !== "object") return null;
-  if (scope.kind === "org") return "the organisation";
+  if (scope.kind === "org") return "the organization";
   if (scope.kind === "personal") return "yours";
   if (scope.kind === "unit") {
     const type = typeof scope.unitType === "string" && /^[a-z_]{1,20}$/.test(scope.unitType) ? (scope.unitType === "project" ? "program" : scope.unitType) : "unit";
@@ -6917,7 +6994,7 @@ async function cmdContext(sub: string | undefined, pos: string[], flags: { title
     err(`✘ ${words}${r.body?.code ? ` (${r.body.code})` : ""}`);
     return 1;
   };
-  const showPack = (p: any) => log(`  ${p.slug}  ${packScopeLabel(p.scope) ?? (p.audience === "team" ? `team ${p.teamUnitId ?? ""}`.trim() : p.audience === "org" ? "the organisation" : "personal")}  ${p.entries} ${p.entries === 1 ? "entry" : "entries"}  "${p.title}"${p.always ? "  · read on every question" : ""}\n    when: ${p.trigger}`);
+  const showPack = (p: any) => log(`  ${p.slug}  ${packScopeLabel(p.scope) ?? (p.audience === "team" ? `team ${p.teamUnitId ?? ""}`.trim() : p.audience === "org" ? "the organization" : "personal")}  ${p.entries} ${p.entries === 1 ? "entry" : "entries"}  "${p.title}"${p.always ? "  · read on every question" : ""}\n    when: ${p.trigger}`);
   if (sub === "list") {
     const r = await call("GET", "/api/context-packs");
     if (r.status !== 200) return refused(r);
@@ -7041,7 +7118,7 @@ async function cmdContext(sub: string | undefined, pos: string[], flags: { title
   if (flags.here) {
     const chain: any[] = Array.isArray(hereScope?.chain) ? hereScope.chain : [];
     const where = chain.length ? chain.map((u) => packScopeLabel({ kind: "unit", unitType: u.type, unitName: u.name })).join(" → ") : hereScope?.source === "repo" ? "a repository in no unit of Decidio" : "no unit";
-    log(`Here: the organisation → ${where}${!chain.length ? " (the organisation's packs and your own)" : ""}`);
+    log(`Here: the organization → ${where}${!chain.length ? " (the organization's packs and your own)" : ""}`);
     if (!written.length) log(`No context packs apply here.`);
   }
   for (const w of written) log(w.path ? `✔ ${w.path.split(pathSep).join("/")}  (points to get_company_context, pack ${w.slug})` : `✔ ${w.slug}: read on every question - no file; it arrives with your Decidio context at session start`);
@@ -7786,8 +7863,8 @@ function planLockdown(a: { full: string; bindingId: string; workflow: string; vi
   changes.push(...envChanges);
   if (gate.branches === "unknown" && changes.length) gated(gate.branches, "deployment branches or rulesets", "Pro, Team or Enterprise");
   const secretNames = [...(rd.secrets.repo ?? []), ...(rd.secrets.org ?? [])];
-  if (gate.branches !== "not_on_plan" && rd.secrets.repo && rd.secrets.org && !secretNames.length && rollbackWillHold) reports.push({ part: "secrets", set: true, words: `Report production's secrets as held in its environments only (no repository or organisation secret, read back from GitHub after applying).` });
-  else if (secretNames.length) byHand.push(`Move ${secretNames.join(", ")} into ${a.view.production.join(", ")}'s environment secrets, then delete the repository's and the organisation's copies: ${settings}/environments · ${settings}/secrets/actions`,
+  if (gate.branches !== "not_on_plan" && rd.secrets.repo && rd.secrets.org && !secretNames.length && rollbackWillHold) reports.push({ part: "secrets", set: true, words: `Report production's secrets as held in its environments only (no repository or organization secret, read back from GitHub after applying).` });
+  else if (secretNames.length) byHand.push(`Move ${secretNames.join(", ")} into ${a.view.production.join(", ")}'s environment secrets, then delete the repository's and the organization's copies: ${settings}/environments · ${settings}/secrets/actions`,
     `If none of them is a production credential, tell Decidio on the web instead (I've set this).`);
   else if (!rd.secrets.repo || !rd.secrets.org) notes.push(`GitHub's secret names couldn't be read just now - where production's secrets live isn't reported.`);
   const ps = policyStateOf({ complete: rd.policies.complete, policies: rd.policies.policies }, a.workflow, a.appId), ownPolicy = rd.policies.policies.find((p) => p?.name === LD_POLICY && p?.source_type === "Repository");
@@ -7825,7 +7902,7 @@ function planLockdown(a: { full: string; bindingId: string; workflow: string; vi
       else {
         if (cs === "off" && stored(cop)) reports.push({ part: "codeowners", set: false, words: `Take back the CODEOWNERS report (there is no CODEOWNERS file on ${def} now).` });
         const rel = rd.codeowners.path ?? ".github/CODEOWNERS", abs = joinPath(a.root, rel);
-        const says = cs === "off" ? `there is no CODEOWNERS on ${def}` : rd.codeowners.found === "file" ? `CODEOWNERS on ${def} isn't one the CLI recognises as covering the workflows` : `CODEOWNERS on ${def} couldn't be read`;
+        const says = cs === "off" ? `there is no CODEOWNERS on ${def}` : rd.codeowners.found === "file" ? `CODEOWNERS on ${def} isn't one the CLI recognizes as covering the workflows` : `CODEOWNERS on ${def} couldn't be read`;
         if (rd.codeowners.found === "unreadable") notes.push(`${says} just now - nothing is added to it.`);
         else if (!a.owners) notes.push(`${says}: run this again with --codeowners "@your-org/team" to add its two lines, or, if it covers the workflows, tell Decidio on the web (I've set this).`);
         else if (!plainRepoPath(a.root, rel)) notes.push(`${rel}: a symbolic link is on its path - nothing is written through it.`);
@@ -7894,7 +7971,7 @@ async function cmdGithubLockdown(o: { dryRun: boolean; yes: boolean; plan?: stri
   log(`Lock-down of ${full} - deploy workflow ${workflow} - production: ${production.join(", ") || "none"}`);
   log(`GitHub: signed in${rd.login ? ` as ${rd.login}` : ""} through GitHub's own CLI${rd.repo.admin ? ` (admin on ${full})` : ""}. Decidio never sees this sign-in.`);
   if (!rd.repo.admin) { for (const l of ldCountLines(view, workflow, def)) log(l); err(`✘ these settings need the repository's admin role on ${full} - nothing was changed. Ask an admin to run this, or follow the checklist: ${checklist}`); return 1; }
-  log(`GitHub plan: ${rd.plan ?? "not readable here"}${rd.repo.ownerType === "Organization" ? ` (organisation ${rd.repo.owner})` : ""} - a ${rd.repo.visibility} repository`);
+  log(`GitHub plan: ${rd.plan ?? "not readable here"}${rd.repo.ownerType === "Organization" ? ` (organization ${rd.repo.owner})` : ""} - a ${rd.repo.visibility} repository`);
   log("");
   for (const l of ldCountLines(view, workflow, def)) log(l);
   const p = planLockdown({ full, bindingId: String(binding.id), workflow, view, reads: rd, appId, owners, withoutReview: o.withoutReview, root });
@@ -7983,13 +8060,14 @@ const USAGE = `✦ Decidio — the SDK command line
   The wrapper IS the SDK: guard.protect(fn, describe) ships in this package (import { guard } from "@decidio/sdk").
   This command line is the tour, the sign-in, and the token admin around it.
 
-  New here? See the whole thing work in about two minutes:
+  New here? See the whole thing work in about two minutes, on this machine, with no account:
 
-      npx @decidio/sdk quickstart
+      npx @decidio/sdk quickstart --demo
 
-  With no sign-in on this computer it first asks ONE question - do you have an invite? - and, if you do,
-  what next: the tour, or wiring up your own agent. Every answer shows the command it stands for. The bare
-  npx @decidio/sdk on a terminal asks the same (skipping the invite question when you are signed in).
+  The bare npx @decidio/sdk on a terminal first asks which Decidio: Production, or Staging (invite only).
+  Production offers the local demo, wiring up your own agent, your phone, and sign in or out. Staging is
+  written to this folder's .env (DECIDIO_API_URL), then asks whether you have an invite and offers the tour
+  there. It doesn't ask when DECIDIO_API_URL is set or you are signed in. Every answer shows its command.
 
   It gates a demo action, routes it to YOU for approval, executes on your yes, and hands you a
   cryptographically verifiable receipt of the DECISION (execution evidence then accrues on the
@@ -8008,7 +8086,8 @@ THE TOUR
                                        (and end the stored sign-in)
   npx @decidio/sdk quickstart --auto-approve-demo   headless tour; cleans up after itself
   npx @decidio/sdk quickstart --demo   the same tour against a LOCAL stand-in of the API — no account needed; the
-                                       web/phone door is a hosted demo page; the receipt is the one thing kept
+                                       web/phone door is a hosted demo page, through the Decidio you target
+                                       (DECIDIO_DEMO_RELAY_URL names another); the receipt is the one thing kept
                                        (--keep-agent is refused here: nothing of the demo's can be kept)
 
 SIGN IN (once)
@@ -8150,7 +8229,7 @@ CONTEXT PACKS (Claude Code, Claude.ai, ChatGPT)
   npx @decidio/sdk context trigger <slug> "<phrase>"   change when it fires · delete <slug> · list [--json]
   npx @decidio/sdk context always <slug> on|off        a FOUNDATION pack (how we work, the architecture): read on every
                                        question, whatever the trigger, 20 records each, so the other packs can build on it
-                                       without repeating it. The organisation's packs (at most two, the workspace
+                                       without repeating it. The organization's packs (at most two, the workspace
                                        owner's) and your own personal packs (at most two) can be; a unit's pack can't.
                                        It arrives with your Decidio context at the start of each Claude Code session
                                        (Decidio's session-start hook, when you're signed in); the connector's
@@ -8222,7 +8301,7 @@ DEVELOPMENT
 
 NOTES
   Every NETWORK command talks to Decidio (https://mcp.decidioai.com) unless DECIDIO_API_URL says
-  otherwise (the invite-only lab: https://mcp-staging.decidioai.com); the target host is announced on stderr each run. "verify" is
+  otherwise (staging, invite only: https://mcp-staging.decidioai.com); the target host is announced on stderr each run. "verify" is
   fully offline — it touches no network and reads no .env (only the issuer DIDs remembered at sign-in).
   Update check: network commands (and the bare command on a terminal) ask the public npm registry once a day
   whether a newer version exists. If so,
@@ -8314,13 +8393,7 @@ async function main(argv: string[]): Promise<number> {
     const gatedBare = await updateGate(cmd, argv);
     if (gatedBare !== null) return gatedBare;
     log(brand() + " — gate an action, route it to a human, execute on approval, hold the proof.   " + dim("(npx @decidio/sdk --help for every command)"));
-    const stored = process.env.DECIDIO_SESSION_TOKEN ? "" : loadSession()?.email ?? null;
-    const pick = await firstRunFork(process.env.DECIDIO_SESSION_TOKEN ? "" : stored);
-    if (pick.kind === "stop") return pick.code;
-    if (pick.kind === "logout") return cmdLogout();
-    if (pick.kind === "phone") return cmdPhone();
-    if (pick.kind === "init") return cmdInit(pick.agentId, {});
-    return cmdQuickstart({ demo: pick.kind === "demo" });
+    return runForkPick(await firstRunFork());
   }
   if (!cmd || wantsHelp(cmd)) { log(USAGE); return 0; }
   if (wantsHelp(a)) { log(USAGE); return 0; }
@@ -8397,7 +8470,9 @@ async function main(argv: string[]): Promise<number> {
     case "logout": return cmdLogout();
     case "phone": return cmdPhone();
     case "quickstart": {
-      if (!argsIn.includes("--demo")) { const refused = enterLabOrRefuse(); if (refused !== null) return refused; }
+      const qopts: QuickstartOpts = { demo: argsIn.includes("--demo"), autoApproveDemo: argsIn.includes("--auto-approve-demo"), keepAgent: argsIn.includes("--keep-agent"), explain: argsIn.includes("--explain"), phone: valuedOpt(argsIn, "--phone") };
+      const forks = !qopts.demo && !qopts.autoApproveDemo && !argsIn.includes("cleanup") && forkApplies();
+      if (!argsIn.includes("--demo") && !forks) { const refused = enterLabOrRefuse(); if (refused !== null) return refused; }
       if (argsIn.includes("cleanup")) {
         const envFile = existsSync(".env.quickstart") ? ".env.quickstart"
           : (readEnvFile().DECIDIO_AGENT_ID ?? "").startsWith("quickstart-") ? ENV_PATH
@@ -8414,14 +8489,9 @@ async function main(argv: string[]): Promise<number> {
         if (!session) return 1;
         return quickstartCleanup(session, envFile);
       }
-      const qopts: QuickstartOpts = { demo: argsIn.includes("--demo"), autoApproveDemo: argsIn.includes("--auto-approve-demo"), keepAgent: argsIn.includes("--keep-agent"), explain: argsIn.includes("--explain"), phone: valuedOpt(argsIn, "--phone") };
-      if (!qopts.demo && !qopts.autoApproveDemo && forkApplies()) {
+      if (forks) {
         log(brand() + bold(" quickstart") + " — gate an action, route it to a human, execute on approval, hold the proof.");
-        const pick = await firstRunFork();
-        if (pick.kind === "stop") return pick.code;
-        if (pick.kind === "logout") return cmdLogout();
-        if (pick.kind === "init") return cmdInit(pick.agentId, {});
-        if (pick.kind === "demo") qopts.demo = true;
+        return runForkPick(await firstRunFork(), qopts);
       }
       return cmdQuickstart(qopts);
     }
