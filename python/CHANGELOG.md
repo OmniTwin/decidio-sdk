@@ -6,6 +6,12 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.26.1 - the version moves with @decidio/sdk (2026-12-10)
+
+- **No change to the package's code or behavior.** The version moves with `@decidio/sdk` 0.26.1, a release for the Claude
+  Code plugins.
+- Upgrade: nothing to do.
+
 ## 0.26.0 - US spelling, and the version moves with @decidio/sdk (2026-12-08)
 
 - **Messages and documentation use US spelling** (organization, recognize, behavior, license). The words are the same

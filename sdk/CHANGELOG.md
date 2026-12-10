@@ -7,6 +7,14 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.26.1 - the Claude Code plugins declare the hosts they reach (2026-12-10)
+
+- **No change to the SDK's code or behavior.** The version moves so the Claude Code plugins published with it reach the
+  public marketplace: `decidio` 0.1.5 and `decidio-approvals` 0.15.8 declare the hosts they reach (`network.hosts`:
+  `mcp.decidioai.com`, and for the approvals plugin also `registry.npmjs.org` and `api.github.com`), and `decidio-approvals`
+  runs this release (`npx -y @decidio/sdk@0.26.1 hook <event>`).
+- Upgrade: nothing to do. With the plugins installed, update them from the marketplace to pick up the declared hosts.
+
 ## 0.26.0 - the first run asks which Decidio, the demo's links follow it, and US spelling (2026-12-08)
 
 - **The first run asks which Decidio: Production or Staging (invite only).** The bare `npx @decidio/sdk` (and `quickstart` on

@@ -1,6 +1,6 @@
 [project]
 name = "decidio-verify"
-version = "0.26.0"
+version = "0.26.1"
 description = "Standalone offline verifier for Decidio Authority Receipts (W3C VC, eddsa-jcs-2022, Ed25519 did:key). Verify a sealed receipt's signature, content binding and chain order with no Decidio account and no network. `decidio-verify receipt.json`."
 readme = "README.md"
 requires-python = ">=3.9"
