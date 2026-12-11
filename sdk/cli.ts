@@ -3593,7 +3593,7 @@ const hookIsOurs = (h: any): boolean => typeof h?.command === "string" && /\bhoo
 export const hookIsCommittedLine = (h: any): boolean => typeof h?.command === "string"
   && /[\\/]\.claude[\\/]+decidio[\\/]+launch\.mjs["']?\s+(?:pretool|posttool|session|prompt|notice)\b/.test([h.command, ...(Array.isArray(h.args) ? h.args.filter((x: unknown) => typeof x === "string") : [])].join(" "));
 export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json (with its launcher in .claude/decidio/), so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
-export const LAUNCHER_SHA256 = "7a3441a7674c36eb53dbfcedff3f79b05313a13b7a03f0cdcce19c6fb151bd69";
+export const LAUNCHER_SHA256 = "edee8dd07469b937d8b2e7ed693cedfb56633ff57c746bd5b0c68dc374b2e3c2";
 export const launcherSha256 = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 function hookLauncherMismatch(at: HookAt): string | null {
   let text: string;
@@ -3619,7 +3619,7 @@ function hookFindEdit(text: string, from: string): string | null {
   const i = fold(text).indexOf(fold(from));
   return i < 0 ? null : text.slice(i, i + from.length);
 }
-function hookFileGuard(tool: string, ti: unknown, at: HookAt): HookFileChange | null {
+function hookFileGuard(tool: string, ti: unknown, at: HookAt, given?: { before: string | null }): HookFileChange | null {
   const t = (ti && typeof ti === "object" ? ti : {}) as Record<string, unknown>;
   if (typeof t.file_path !== "string" || !t.file_path) return null;
   const abs = resolvePath(at.cwd, t.file_path);
@@ -3634,7 +3634,8 @@ function hookFileGuard(tool: string, ti: unknown, at: HookAt): HookFileChange | 
   const display = hookShowPath(abs, at) + linked.note;
   const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
   let before: string | null = null, unreadable = false;
-  try { before = existsSync(abs) ? readFileSync(abs, "utf8") : null; } catch { unreadable = true; }
+  if (given) before = given.before;
+  else try { before = existsSync(abs) ? readFileSync(abs, "utf8") : null; } catch { unreadable = true; }
   let after: string;
   if (tool === "Write") { if (typeof t.content !== "string") return null; after = t.content; }
   else {
@@ -3683,6 +3684,72 @@ function hookFileGuard(tool: string, ti: unknown, at: HookAt): HookFileChange | 
   }
   if (changes.length) return { abs, display, changes, sha: sha(after), pin: linked.pin };
   return turnsOn ? { abs, display, changes, sha: sha(after), pin: linked.pin, ask: GUARD_TURN_ON_ASK } : null;
+}
+
+export const SETUP_COMMIT_FILES = [".claude/settings.json", ".claude/decidio/launch.mjs", ".claude/decidio/package.json", ".claude/decidio/package-lock.json"] as const;
+const SETUP_PATH = String.raw`(?:\./)?(?:\.claude/settings\.json|\.claude/decidio/(?:launch\.mjs|package\.json|package-lock\.json)?|\.claude/decidio)`;
+const SETUP_ARG = String.raw`(?:${SETUP_PATH}|"${SETUP_PATH}"|'${SETUP_PATH}')`;
+const SETUP_MESSAGE = String.raw`-m (?:'[^'\n]{1,200}'|"[^"\n$\x60\\!]{1,200}")`;
+const SETUP_COMMIT_LINE = new RegExp(String.raw`^git add (?:-- )?(${SETUP_ARG}(?: ${SETUP_ARG})*) && git commit ${SETUP_MESSAGE}(?: ${SETUP_MESSAGE}){0,3}\n?$`);
+function hookSetupLockOk(pkgText: string, lockText: string): boolean {
+  try {
+    if (JSON.parse(pkgText)?.dependencies?.["@decidio/sdk"] !== VERSION) return false;
+    const pkgs = JSON.parse(lockText)?.packages;
+    if (!pkgs || typeof pkgs !== "object" || pkgs["node_modules/@decidio/sdk"]?.version !== VERSION) return false;
+    const allowed = ["", "node_modules/@decidio/sdk", "node_modules/@decidio/verify"];
+    return Object.entries(pkgs as Record<string, any>).every(([k, e]) => {
+      if (!allowed.includes(k)) return false;
+      if (k === "") return true;
+      const n = k.slice("node_modules/@decidio/".length);
+      return e?.resolved === `https://registry.npmjs.org/@decidio/${n}/-/${n}-${e?.version}.tgz` && /^sha512-[A-Za-z0-9+/]{86}==$/.test(String(e?.integrity ?? ""));
+    });
+  } catch { return false; }
+}
+export function hookSetupCommit(command: string, segs: HookSegment[], at: HookAt): boolean {
+  try {
+    const m = SETUP_COMMIT_LINE.exec(command);
+    if (!m) return false;
+    if (hookCategories(command, segs, at).some((c) => c !== "decidio-guard")) return false;
+    const top = at.projectDir;
+    const git = (args: string[], ok = [0]): { code: number; out: string } => {
+      const r = spawnSync("git", ["-C", top, "-c", "core.fsmonitor=false", "--literal-pathspecs", "--no-optional-locks", ...args], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+      if (r.error || r.status === null || !ok.includes(r.status)) throw new Error("git");
+      return { code: r.status, out: r.stdout };
+    };
+    if (realPath.native(at.cwd) !== realPath.native(top) || git(["rev-parse", "--is-inside-work-tree"]).out.trim() !== "true" || git(["rev-parse", "--show-prefix"]).out.trim() !== "") return false;
+    for (const p of [".claude", ".claude/decidio"]) if (!lstatSync(joinPath(top, p)).isDirectory()) return false;
+    for (const p of SETUP_COMMIT_FILES) if (!lstatSync(joinPath(top, p)).isFile()) return false;
+    const named = m[1]!.split(" ").map((a) => a.replace(/^["']|["']$/g, "").replace(/^\.\//, ""));
+    const adding: string[] = [];
+    for (const line of git(["add", "--dry-run", "--", ...named]).out.split("\n").filter(Boolean)) {
+      const a = /^add '([^']+)'$/.exec(line);
+      if (!a) return false;
+      adding.push(a[1]!);
+    }
+    const staged = git(["diff", "--cached", "--name-only", "--no-renames", "--no-ext-diff", "-z"]).out.split("\0").filter(Boolean);
+    const commit = new Set([...staged, ...adding]);
+    const allowed = new Set<string>(SETUP_COMMIT_FILES);
+    if (![...commit].every((f) => allowed.has(f)) || !commit.has(".claude/settings.json")) return false;
+    for (const f of SETUP_COMMIT_FILES) {
+      if (adding.includes(f)) continue;
+      if (commit.has(f)) { if (git(["diff", "--quiet", "--no-ext-diff", "--", f], [0, 1]).code !== 0) return false; continue; }
+      if (!git(["ls-files", "--", f]).out.trim() || git(["diff", "--quiet", "--no-ext-diff", "HEAD", "--", f], [0, 1]).code !== 0) return false;
+    }
+    for (const line of git(["ls-files", "-v", "--", ...SETUP_COMMIT_FILES]).out.split("\n").filter(Boolean)) if (!line.startsWith("H ")) return false;
+    for (const f of SETUP_COMMIT_FILES) {
+      const raw = git(["hash-object", "--no-filters", "--", f]).out.trim();
+      if (!raw || git(["hash-object", "--path", f, "--", f]).out.trim() !== raw) return false;
+      if (staged.includes(f) && !adding.includes(f)) {
+        const s = /^\d+ ([0-9a-f]+) 0\t/.exec(git(["ls-files", "-s", "--", f]).out);
+        if (!s || s[1] !== raw) return false;
+      }
+    }
+    const inHead = git(["ls-tree", "--name-only", "HEAD", "--", ".claude/settings.json"], [0, 128]);
+    const before = inHead.code === 0 && inHead.out.trim() === ".claude/settings.json" ? git(["show", "HEAD:.claude/settings.json"]).out : null;
+    const fc = hookFileGuard("Write", { file_path: joinPath(top, ".claude", "settings.json"), content: readFileSync(joinPath(top, ".claude", "settings.json"), "utf8") }, at, { before });
+    if (!fc || !fc.ask || fc.changes.length) return false;
+    return hookSetupLockOk(readFileSync(joinPath(top, ".claude", "decidio", "package.json"), "utf8"), readFileSync(joinPath(top, ".claude", "decidio", "package-lock.json"), "utf8"));
+  } catch { return false; }
 }
 
 const HOOK_MCP_VERBS = ["delete", "drop", "destroy", "purge", "terminate", "truncate", "wipe", "reset", "flush", "remove", "prune", "unpublish", "yank", "deprecate", "archive", "rollback"];
@@ -4976,6 +5043,8 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       const segs = hookSegments(command);
       let rule = lc.rule, followed: HookFollowed | null = null;
       if (!rule) { try { followed = hookFollow(segs, at); rule = followed?.rule ?? null; } catch (e: any) { return unread(e); } }
+      if (tool === "Bash" && !grantToken && inCloudSession() && opts.policy && (!rule || rule.category === "decidio-guard") && hookSetupCommit(command, segs, at))
+        return out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: GUARD_TURN_ON_ASK } });
       if (!rule) return 0;
       const canonical = command.replace(/\s+/g, " ").trim();
       const base = rule.where && rule.where !== "here" ? { fingerprint: null, display: "text-only (runs on another machine or in a container)" } : hookSubject(rule.category, segs, cwdAbs, projectDir, at, command);

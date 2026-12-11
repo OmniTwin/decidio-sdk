@@ -7,6 +7,24 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.1 - "Enable Decidio" works in a Claude Code cloud session (2026-12-11)
+
+- **The setup's commit can be confirmed in a cloud session.** Once a repository's Decidio hooks were on, Claude Code's usual
+  commit of the four files "Enable Decidio" writes (`.claude/settings.json` and `.claude/decidio/`'s launcher, package.json and
+  package-lock.json), whose message names the settings file, was refused in a Claude Code cloud session as a change to Decidio's
+  own check. The Decidio approvals skill now gives one exact command (`git add` of those files, then `git commit -m "..."`), and
+  in a cloud session that command opens Claude Code's own
+  "Turn on Decidio" dialog when what it commits turns Decidio on and nothing else: only those files, each as the working tree
+  has it; Decidio's hooks added, none removed, no `disableAllHooks`, no Decidio plugin switched off; this release's launcher; a
+  lockfile holding only Decidio's two packages from the npm registry. Any other command keeps the answer it had before.
+  On upgrade: nothing to do.
+- **The Decidio approvals plugin asks before turning Decidio on even without its SDK.** Where the plugin's files arrive without
+  the SDK Claude Code's installer adds (a plugin added in claude.ai and synced to a cloud session), its launcher now opens the
+  same dialog before a write that adds Decidio's hooks to the repository. It still downloads nothing. The launcher changed, so
+  the dialog for turning Decidio on expects this release's launcher in `.claude/decidio/launch.mjs`.
+- **The plugins' connections.** The Decidio plugin's connector names itself with `x-client-id: claude-plugin`; the Decidio
+  approvals plugin's coding connection is named `decidio-coding` and sends no header.
+
 ## 0.27.0 - Decidio approvals for a whole repository, with no npx in the hooks (2026-12-11)
 
 - **An approval no longer skips Claude Code's own permission prompt.** Once a person approves a held command, or the person
