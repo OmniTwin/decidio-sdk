@@ -10,13 +10,13 @@
         "dist/cli.js": "21bd790dac51fb3ac368df7261087f77f394e7669e8b2f38ecc8e4c3191f648c",
         "dist/verify.d.ts": "7226710be2993710d4bde7a14db0a69528dbf220cb6ed9b30555eb29be9b3fd1",
         "dist/verify.js": "7248a6e1d9539eada550f2be6f9f69878dda20290cbf028afd71598a2e93f96f",
-        "package.json": "2da0e18765b32cc9052ab0f5cda54b50312fa64125cce54f64535ab6c764acc1"
+        "package.json": "21d7b17f956b30905bc8a2519e8874fa9449cca93cde25de5be724cda72b0915"
       }
     },
     "@decidio/sdk": {
       "dir": "sdk",
       "files": {
-        "CHANGELOG.md": "7bf95d196899e6cd25a19e119b6f79687301cbbf068729ea148bd218e38e45fa",
+        "CHANGELOG.md": "b9899a86220047ed17e6dfb6770835d793ab42d7548c2d65802cff41b6880fbd",
         "LICENSE": "3fc5f75120f20ab6fc19d4e8ccccc7d46943950abe3c9df17abc684c7475c500",
         "NOTICE": "5c67f7740020a6167eedb41b35025a94d4bbad8a2b700d7eb82755feeda4223e",
         "README.md": "c240621a6d9557bd2200e263f846ede678fc6ac9e3c2e256c884e97e8eab307a",
@@ -30,7 +30,7 @@
         "dist/adapters/temporal.js": "69ab4880764a7d54f92c2cb4c4a524756dd053d7c14a0dea222d3c3ba4162d7c",
         "dist/canonical.d.ts": "d0422de4e1a0f89e10e77da7cde1df8b73c8978d1e257c21d0fc66adac40fd6f",
         "dist/canonical.js": "5859f50ba97f08992e3d2b781e328320d37ce5215d9137240a5a3d5d717871bf",
-        "dist/cli.js": "13718f7ed69fe6d585537c4815d79a4831328615019b59d10aeee72365099044",
+        "dist/cli.js": "3a895eb3bb67676979f32888e0bfe20304cc6c112f955bffb8e7bf0f6d55e979",
         "dist/demo-gate.d.ts": "9bbf7d4a11d405adc9f3de5a9c10ed96dfd4ed6420eadea4f2a40e16a334d781",
         "dist/demo-gate.js": "cec4af93e754317ca8a8ae9d6bfd8137db42299e3c26afb6eeb5e6c7eb003a40",
         "dist/errors.d.ts": "120e5a951f3aeceec2ea68636c5aa7c20afbbd629ac6f1df4d3646b20f299ea9",
@@ -47,8 +47,8 @@
         "dist/resume.js": "8e310aa4662b4a57684c73bda130d3ca4afbbc23a80ac535c024480589c820df",
         "dist/signing.d.ts": "543f16249d63b4dffaedb7bc36c3d95e9cd86d83743e39a671c97cc51bb6d3f3",
         "dist/signing.js": "060b5b08548510a549c02db68d9124dbbd9073cb6bff5081dc9fc84f7ec3408c",
-        "openapi.yaml": "43bc196e023cedc2fe953d34af0bb9a4498abc0d102b973ce7b4e3beb5cbdf36",
-        "package.json": "ad4f3f50edb4ab02c5f9413418b5a0bad290ff2ed76626101dd40906bbaa9b43"
+        "openapi.yaml": "aedc86770bc3bae9e0a3081c06a0c30930166d736423824e75b23aa416f803de",
+        "package.json": "655c0d69c21d3020d4d87ba4fcd5444963cc234bc00c4d29901668e07f146065"
       }
     },
     "decidio": {
@@ -58,7 +58,7 @@
         "NOTICE": "5c67f7740020a6167eedb41b35025a94d4bbad8a2b700d7eb82755feeda4223e",
         "README.md": "1d5dede4b82525ee7b047da41bb297c53a993603bbe9c29d3c8ea4aa0cce3a1f",
         "decidio": "4c57db2e268c336dfb1731656d4ff9062e68e3a1aaa8238c0b28ed457eecf526",
-        "package.json": "53b777e0040836b1bb5b35b2eff409af6464763c785cb21b62c9ad765577fa9e"
+        "package.json": "66a13e4a7334d6be7bfaec2637e0bc71842bc8155ccf8d0b5fc91dd2b803750f"
       }
     }
   },
@@ -67,12 +67,12 @@
       "dir": "verify-python",
       "dist": "pydist-verify",
       "wheel": [
-        "decidio_verify-0.26.1.dist-info/METADATA",
-        "decidio_verify-0.26.1.dist-info/RECORD",
-        "decidio_verify-0.26.1.dist-info/WHEEL",
-        "decidio_verify-0.26.1.dist-info/entry_points.txt",
-        "decidio_verify-0.26.1.dist-info/licenses/LICENSE",
-        "decidio_verify-0.26.1.dist-info/licenses/NOTICE",
+        "decidio_verify-0.27.0.dist-info/METADATA",
+        "decidio_verify-0.27.0.dist-info/RECORD",
+        "decidio_verify-0.27.0.dist-info/WHEEL",
+        "decidio_verify-0.27.0.dist-info/entry_points.txt",
+        "decidio_verify-0.27.0.dist-info/licenses/LICENSE",
+        "decidio_verify-0.27.0.dist-info/licenses/NOTICE",
         "decidio_verify/__init__.py",
         "decidio_verify/__main__.py",
         "decidio_verify/jcs.py",
@@ -80,29 +80,29 @@
         "decidio_verify/verify.py"
       ],
       "sdist": [
-        "decidio_verify-0.26.1/.gitignore",
-        "decidio_verify-0.26.1/LICENSE",
-        "decidio_verify-0.26.1/NOTICE",
-        "decidio_verify-0.26.1/PKG-INFO",
-        "decidio_verify-0.26.1/README.md",
-        "decidio_verify-0.26.1/decidio_verify/__init__.py",
-        "decidio_verify-0.26.1/decidio_verify/__main__.py",
-        "decidio_verify-0.26.1/decidio_verify/jcs.py",
-        "decidio_verify-0.26.1/decidio_verify/py.typed",
-        "decidio_verify-0.26.1/decidio_verify/verify.py",
-        "decidio_verify-0.26.1/pyproject.toml"
+        "decidio_verify-0.27.0/.gitignore",
+        "decidio_verify-0.27.0/LICENSE",
+        "decidio_verify-0.27.0/NOTICE",
+        "decidio_verify-0.27.0/PKG-INFO",
+        "decidio_verify-0.27.0/README.md",
+        "decidio_verify-0.27.0/decidio_verify/__init__.py",
+        "decidio_verify-0.27.0/decidio_verify/__main__.py",
+        "decidio_verify-0.27.0/decidio_verify/jcs.py",
+        "decidio_verify-0.27.0/decidio_verify/py.typed",
+        "decidio_verify-0.27.0/decidio_verify/verify.py",
+        "decidio_verify-0.27.0/pyproject.toml"
       ]
     },
     "decidio": {
       "dir": "python",
       "dist": "pydist",
       "wheel": [
-        "decidio-0.26.1.dist-info/METADATA",
-        "decidio-0.26.1.dist-info/RECORD",
-        "decidio-0.26.1.dist-info/WHEEL",
-        "decidio-0.26.1.dist-info/entry_points.txt",
-        "decidio-0.26.1.dist-info/licenses/LICENSE",
-        "decidio-0.26.1.dist-info/licenses/NOTICE",
+        "decidio-0.27.0.dist-info/METADATA",
+        "decidio-0.27.0.dist-info/RECORD",
+        "decidio-0.27.0.dist-info/WHEEL",
+        "decidio-0.27.0.dist-info/entry_points.txt",
+        "decidio-0.27.0.dist-info/licenses/LICENSE",
+        "decidio-0.27.0.dist-info/licenses/NOTICE",
         "decidio/__init__.py",
         "decidio/__main__.py",
         "decidio/_client.py",
@@ -124,32 +124,32 @@
         "decidio/verify.py"
       ],
       "sdist": [
-        "decidio-0.26.1/.gitignore",
-        "decidio-0.26.1/CHANGELOG.md",
-        "decidio-0.26.1/LICENSE",
-        "decidio-0.26.1/NOTICE",
-        "decidio-0.26.1/PKG-INFO",
-        "decidio-0.26.1/README.md",
-        "decidio-0.26.1/decidio/__init__.py",
-        "decidio-0.26.1/decidio/__main__.py",
-        "decidio-0.26.1/decidio/_client.py",
-        "decidio-0.26.1/decidio/adapters/__init__.py",
-        "decidio-0.26.1/decidio/adapters/_common.py",
-        "decidio-0.26.1/decidio/adapters/inngest.py",
-        "decidio-0.26.1/decidio/adapters/langgraph.py",
-        "decidio-0.26.1/decidio/adapters/openai.py",
-        "decidio-0.26.1/decidio/adapters/temporal.py",
-        "decidio-0.26.1/decidio/canonical.py",
-        "decidio-0.26.1/decidio/cli.py",
-        "decidio-0.26.1/decidio/errors.py",
-        "decidio-0.26.1/decidio/evidence.py",
-        "decidio-0.26.1/decidio/guard.py",
-        "decidio-0.26.1/decidio/jcs.py",
-        "decidio-0.26.1/decidio/py.typed",
-        "decidio-0.26.1/decidio/resume.py",
-        "decidio-0.26.1/decidio/signing.py",
-        "decidio-0.26.1/decidio/verify.py",
-        "decidio-0.26.1/pyproject.toml"
+        "decidio-0.27.0/.gitignore",
+        "decidio-0.27.0/CHANGELOG.md",
+        "decidio-0.27.0/LICENSE",
+        "decidio-0.27.0/NOTICE",
+        "decidio-0.27.0/PKG-INFO",
+        "decidio-0.27.0/README.md",
+        "decidio-0.27.0/decidio/__init__.py",
+        "decidio-0.27.0/decidio/__main__.py",
+        "decidio-0.27.0/decidio/_client.py",
+        "decidio-0.27.0/decidio/adapters/__init__.py",
+        "decidio-0.27.0/decidio/adapters/_common.py",
+        "decidio-0.27.0/decidio/adapters/inngest.py",
+        "decidio-0.27.0/decidio/adapters/langgraph.py",
+        "decidio-0.27.0/decidio/adapters/openai.py",
+        "decidio-0.27.0/decidio/adapters/temporal.py",
+        "decidio-0.27.0/decidio/canonical.py",
+        "decidio-0.27.0/decidio/cli.py",
+        "decidio-0.27.0/decidio/errors.py",
+        "decidio-0.27.0/decidio/evidence.py",
+        "decidio-0.27.0/decidio/guard.py",
+        "decidio-0.27.0/decidio/jcs.py",
+        "decidio-0.27.0/decidio/py.typed",
+        "decidio-0.27.0/decidio/resume.py",
+        "decidio-0.27.0/decidio/signing.py",
+        "decidio-0.27.0/decidio/verify.py",
+        "decidio-0.27.0/pyproject.toml"
       ]
     }
   }

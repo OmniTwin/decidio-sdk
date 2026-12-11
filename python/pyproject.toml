@@ -1,6 +1,6 @@
 [project]
 name = "decidio"
-version = "0.26.1"
+version = "0.27.0"
 description = "One-line approval gate for AI-agent actions — the agent suspends for human approval and resumes, sealing a portable Authority Receipt the customer owns. Decidio gates + records; the agent executes its own action."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,7 +19,7 @@ classifiers = [
 # crash without it. Everything else is stdlib; adapters add their own optional deps.
 # decidio-verify is the open receipt verifier (Apache-2.0), released with this package at the same version and pinned
 # exactly: decidio.verify and decidio.jcs are its modules.
-dependencies = ["cryptography>=42", "decidio-verify==0.26.1"]
+dependencies = ["cryptography>=42", "decidio-verify==0.27.0"]
 
 [project.urls]
 Homepage = "https://decidioai.com/developers/"

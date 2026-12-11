@@ -2201,7 +2201,14 @@ function hookClaudeDirs(at: HookAt): { user: string[]; project: string[] } {
     project: [...new Set([hookNorm(joinPath(hookTryReal(at.projectDir), ".claude")), hookNorm(hookTryReal(joinPath(at.projectDir, ".claude")))])],
   } }).dirs;
 }
-type HookGuardKind = "project settings" | "user settings" | "Decidio plugin" | "Codex hooks" | "Cursor hooks";
+type HookGuardKind = "project settings" | "user settings" | "Decidio plugin" | "Decidio's launcher" | "Codex hooks" | "Cursor hooks";
+function hookLauncherDirs(at: HookAt): string[] {
+  return [...new Set([hookNorm(joinPath(at.projectDir, ".claude", "decidio")), hookNorm(joinPath(hookTryReal(at.projectDir), ".claude", "decidio")), hookNorm(hookTryReal(joinPath(at.projectDir, ".claude", "decidio")))])];
+}
+function hookInLauncher(abs: string, at: HookAt): boolean {
+  const ds = hookLauncherDirs(at);
+  return [...new Set([hookNorm(abs), hookNorm(joinPath(hookTryReal(dirname(abs)), basename(abs))), hookNorm(hookFollowLinks(abs))])].some((p) => ds.some((d) => p === d || p.startsWith(d + "/")));
+}
 function hookCodexDirs(at: HookAt): { home: string[]; ours: string[] } {
   const ch = process.env.CODEX_HOME && isAbsolute(process.env.CODEX_HOME) ? process.env.CODEX_HOME : joinPath(at.home, ".codex");
   const both = (d: string): string[] => [...new Set([hookNorm(d), hookNorm(hookTryReal(d))])];
@@ -2236,6 +2243,7 @@ function hookGuardKind(abs: string, at: HookAt): HookGuardKind | null {
     if (settings(p) && projects.some((r) => p.startsWith(r + "/"))) return "project settings";
     if (settingsName(p) && project.includes(dir)) return "project settings";
   }
+  if (hookInLauncher(abs, at) && !hookLauncherDirs(at).includes(hookNorm(abs))) return "Decidio's launcher";
   return hookSameFile(abs, at)?.kind ?? null;
 }
 function hookGuardDir(abs: string, at: HookAt): boolean {
@@ -2243,7 +2251,7 @@ function hookGuardDir(abs: string, at: HookAt): boolean {
   const decidioHome = hookNorm(joinPath(at.home, ".decidio"));
   return [...new Set([hookNorm(abs), hookNorm(hookFollowLinks(abs))])].some((d) => user.includes(d) || user.some((c) => d === `${c}/plugins`)
     || cx.home.includes(d) || cx.ours.includes(d) || cu.home.includes(d) || cu.ours.includes(d) || d === decidioHome
-    || project.includes(d) || (basename(d) === ".claude" && d.startsWith(root + "/")));
+    || project.includes(d) || (basename(d) === ".claude" && d.startsWith(root + "/"))) || hookLauncherDirs(at).includes(hookNorm(abs));
 }
 function hookLockPath(abs: string): boolean {
   const lp = lockPaths();
@@ -2470,8 +2478,8 @@ function hookLinkCall(s: HookSegment): { links: string[]; targets: string[] } | 
   }
   return null;
 }
-const HOOK_GUARD_TEXT = /(^|[\\/])(\.claude[\\/](settings[^\\/]*\.json|plugins[\\/].*decidio)|\.codex[\\/](hooks\.json|config\.toml)|\.decidio[\\/]codex([\\/]|$)|\.cursor[\\/]hooks\.json|\.decidio[\\/]cursor([\\/]|$))/i;
-const HOOK_GUARD_TEXT_ALL = /(^|[\\/\s'"=(,])(\.claude[\\/](settings[^\\/]*\.json|plugins[\\/].*decidio)|\.codex[\\/](hooks\.json|config\.toml)|\.decidio[\\/]codex([\\/]|$)|\.cursor[\\/]hooks\.json|\.decidio[\\/]cursor([\\/]|$))/i;
+const HOOK_GUARD_TEXT = /(^|[\\/])(\.claude[\\/](settings[^\\/]*\.json|plugins[\\/].*decidio)|\.claude[\\/]decidio([\\/]|$)|\.codex[\\/](hooks\.json|config\.toml)|\.decidio[\\/]codex([\\/]|$)|\.cursor[\\/]hooks\.json|\.decidio[\\/]cursor([\\/]|$))/i;
+const HOOK_GUARD_TEXT_ALL = /(^|[\\/\s'"=(,])(\.claude[\\/](settings[^\\/]*\.json|plugins[\\/].*decidio)|\.claude[\\/]decidio([\\/]|$)|\.codex[\\/](hooks\.json|config\.toml)|\.decidio[\\/]codex([\\/]|$)|\.cursor[\\/]hooks\.json|\.decidio[\\/]cursor([\\/]|$))/i;
 const HOOK_READ_PROGRAMS: ReadonlySet<string> = new Set(["cat", "type", "get-content", "gc", "less", "more", "head", "tail", "grep", "egrep", "fgrep",
   "rg", "findstr", "select-string", "sls", "test-path", "ls", "dir", "get-childitem", "gci", "get-item", "gi", "stat", "jq", "wc", "diff", "echo",
   "write-output", "write-host", "printf", "cd", "pushd", "popd", "set-location", "sl", "pwd", "bat",
@@ -2536,7 +2544,8 @@ function hookGuardHits(segs: HookSegment[], at: HookAt, cmd?: string): Array<{ k
       const dir = dirs[i];
       if (e !== null && (dir !== null || isAbsolute(e))) {
         const abs = resolvePath(dir ?? at.cwd, e);
-        if (hookGuardKind(abs, at) || hookGuardDir(abs, at)) { const n = hookPathNote(abs, at); hits.push({ key: `path:${abs}${n.pin}`, display: hookShowPath(abs, at) + n.note }); }
+        if (hookInLauncher(abs, at) && !existsSync(abs)) { }
+        else if (hookGuardKind(abs, at) || hookGuardDir(abs, at)) { const n = hookPathNote(abs, at); hits.push({ key: `path:${abs}${n.pin}`, display: hookShowPath(abs, at) + n.note }); }
         else if (hookLockPath(abs)) hits.push({ key: `lock:${abs}`, display: `${abs} (Decidio's lock)` });
       } else if (HOOK_GUARD_TEXT.test(hookUnq(t))) {
         hits.push({ key: `text:${t}`, display: hookUnq(t) });
@@ -2585,7 +2594,8 @@ function hookGuardHits(segs: HookSegment[], at: HookAt, cmd?: string): Array<{ k
     const name = hookNamesGuarded(text) ?? (glob.test(text) ? glob.exec(text)![0] : null)
       ?? (segs.some((s) => acts(s) && folderEnd.test(s.raw)) ? folderEnd.exec(segs.find((s) => acts(s) && folderEnd.test(s.raw))!.raw)![0].trim() : null)
       ?? (cdGlob ? folderEnd.exec(segs[cdAt]!.raw)![0].trim() : null) ?? (folderVar ? folderEnd.exec(segs.find((s) => /^\$?\w+\s*=/.test(s.raw.trim()) && folderEnd.test(s.raw))!.raw)![0].trim() : null);
-    if (name) {
+    const launcherFirst = !!name && /\.claude[\\/]decidio/i.test(name) && !existsSync(joinPath(at.projectDir, ".claude", "decidio"));
+    if (name && !launcherFirst) {
       const naming = segs.filter((s) => half.test(s.raw));
       const piped = /(^|[^|])\|([^|]|$)/.test(text.replace(/'[^']*'|"[^"]*"/g, "''"));
       const held = naming.some(acts) || segs.some((s) => acts(s) && usesVar(s)) || (piped && segs.some(acts)) || (cdAt >= 0 && segs.slice(cdAt + 1).some((s) => acts(s) && (half.test(s.raw) || wild(s))));
@@ -3580,18 +3590,29 @@ function hookSubject(category: string, segs: HookSegment[], cwdAbs: string, proj
   return textOnly("text binds this category");
 }
 const hookIsOurs = (h: any): boolean => typeof h?.command === "string" && /\bhook (pretool|posttool|session|prompt|notice)\b/.test(h.command) && /decidio|cli\.(js|ts)/.test(h.command);
+export const hookIsCommittedLine = (h: any): boolean => typeof h?.command === "string"
+  && /[\\/]\.claude[\\/]+decidio[\\/]+launch\.mjs["']?\s+(?:pretool|posttool|session|prompt|notice)\b/.test([h.command, ...(Array.isArray(h.args) ? h.args.filter((x: unknown) => typeof x === "string") : [])].join(" "));
+export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json (with its launcher in .claude/decidio/), so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
+export const LAUNCHER_SHA256 = "7a3441a7674c36eb53dbfcedff3f79b05313a13b7a03f0cdcce19c6fb151bd69";
+export const launcherSha256 = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
+function hookLauncherMismatch(at: HookAt): string | null {
+  let text: string;
+  try { text = readFileSync(joinPath(at.projectDir, ".claude", "decidio", "launch.mjs"), "utf8"); }
+  catch { return "turns Decidio's hooks on without its launcher (.claude/decidio/launch.mjs isn't there)"; }
+  return launcherSha256(text) === LAUNCHER_SHA256 ? null : "turns Decidio's hooks on with a launcher (.claude/decidio/launch.mjs) that isn't this release's";
+}
 const hookSorted = (v: unknown): unknown => Array.isArray(v) ? v.map(hookSorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, hookSorted((v as Record<string, unknown>)[k])])) : v;
-function hookOurHandlers(settings: any): Array<{ event: string; matcher: string; iff: string; key: string }> {
-  const out: Array<{ event: string; matcher: string; iff: string; key: string }> = [];
+function hookOurHandlers(settings: any): Array<{ event: string; matcher: string; iff: string; committed: boolean; key: string }> {
+  const out: Array<{ event: string; matcher: string; iff: string; committed: boolean; key: string }> = [];
   const hooks = settings && typeof settings === "object" ? settings.hooks : undefined;
   if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return out;
-  for (const [event, list] of Object.entries(hooks)) if (Array.isArray(list)) for (const g of list) if (g && typeof g === "object" && Array.isArray(g.hooks)) for (const h of g.hooks) if (hookIsOurs(h)) {
+  for (const [event, list] of Object.entries(hooks)) if (Array.isArray(list)) for (const g of list) if (g && typeof g === "object" && Array.isArray(g.hooks)) for (const h of g.hooks) if (hookIsOurs(h) || hookIsCommittedLine(h)) {
     const matcher = typeof g.matcher === "string" ? g.matcher : "";
-    out.push({ event, matcher, iff: typeof h.if === "string" ? h.if : "", key: `${event}\0${matcher}\0${JSON.stringify(hookSorted(h))}` });
+    out.push({ event, matcher, iff: typeof h.if === "string" ? h.if : "", committed: hookIsCommittedLine(h), key: `${event}\0${matcher}\0${JSON.stringify(hookSorted(h))}` });
   }
   return out;
 }
-type HookFileChange = { abs: string; display: string; changes: string[]; sha: string; pin: string };
+type HookFileChange = { abs: string; display: string; changes: string[]; sha: string; pin: string; ask?: string };
 function hookFindEdit(text: string, from: string): string | null {
   if (text.includes(from)) return from;
   const fold = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
@@ -3634,7 +3655,9 @@ function hookFileGuard(tool: string, ti: unknown, at: HookAt): HookFileChange | 
     after = text ?? "";
   }
   const changes: string[] = [];
+  let turnsOn = false;
   if (kind === "Decidio plugin") changes.push("changes the Decidio plugin's own files");
+  else if (kind === "Decidio's launcher") { if (before !== null || unreadable) changes.push("changes Decidio's launcher for this repository (.claude/decidio)"); }
   else {
     let parsed: unknown, valid = true;
     try { parsed = JSON.parse(after); } catch { valid = false; }
@@ -3654,8 +3677,12 @@ function hookFileGuard(tool: string, ti: unknown, at: HookAt): HookFileChange | 
     const ep = (o: any): Record<string, unknown> => (o && typeof o === "object" && o.enabledPlugins && typeof o.enabledPlugins === "object" && !Array.isArray(o.enabledPlugins) ? o.enabledPlugins : {});
     const off = Object.keys({ ...ep(prev), ...ep(now) }).filter((k) => /decidio/i.test(k) && (ep(now)[k] === false || (ep(prev)[k] === true && ep(now)[k] !== true)));
     if (off.length) changes.push(`turns the Decidio plugin off (enabledPlugins ${off.join(", ")})`);
+    turnsOn = !unreadable && !hookOurHandlers(prev).some((h) => h.committed) && nowHandlers.some((h) => h.committed);
+    const odd = turnsOn ? hookLauncherMismatch(at) : null;
+    if (odd) changes.push(odd);
   }
-  return changes.length ? { abs, display, changes, sha: sha(after), pin: linked.pin } : null;
+  if (changes.length) return { abs, display, changes, sha: sha(after), pin: linked.pin };
+  return turnsOn ? { abs, display, changes, sha: sha(after), pin: linked.pin, ask: GUARD_TURN_ON_ASK } : null;
 }
 
 const HOOK_MCP_VERBS = ["delete", "drop", "destroy", "purge", "terminate", "truncate", "wipe", "reset", "flush", "remove", "prune", "unpublish", "yank", "deprecate", "archive", "rollback"];
@@ -3732,6 +3759,8 @@ function hookCardGit(segs: HookSegment[] | null, at: HookAt): Record<string, str
   return { ...(repo ? { repo } : {}), ...(g.branch && g.branch !== "HEAD" ? { branch: hookRedact(g.branch).slice(0, 200) } : {}), ...(g.head ? { commit: g.head.slice(0, 7) } : {}) };
 }
 const HOOK_ASK_TAIL = 512 * 1024;
+const HOOK_NOT_PROMPT = /^\s*<(task-notification|bash-input|bash-stdout|bash-stderr|local-command-stdout|local-command-stderr)>/;
+const hookAskedCut = (s: string): string => { const r = hookRedact(s); const c = r.slice(0, 1000); return /[\uD800-\uDBFF]$/.test(c) ? c.slice(0, -1) : c; };
 function hookAsked(transcriptPath: unknown): { asked: string; askedBefore?: string; askedLength: number } | null {
   if (process.env.DECIDIO_HOOK_SHARE_PROMPT === "0" || typeof transcriptPath !== "string" || !transcriptPath) return null;
   try {
@@ -3744,7 +3773,7 @@ function hookAsked(transcriptPath: unknown): { asked: string; askedBefore?: stri
       text = buf.subarray(0, got).toString("utf8");
       if (start > 0) text = text.slice(text.indexOf("\n") + 1);
     } finally { closeSync(fd); }
-    const notPrompt = /^\s*<(task-notification|bash-input|bash-stdout|bash-stderr|local-command-stdout|local-command-stderr)>/;
+    const notPrompt = HOOK_NOT_PROMPT;
     const prompts: string[] = [];
     for (const line of text.split("\n")) {
       if (!line.includes('"last-prompt"') && !line.includes('"external"')) continue;
@@ -3760,9 +3789,31 @@ function hookAsked(transcriptPath: unknown): { asked: string; askedBefore?: stri
     if (asked === undefined) return null;
     let before: string | undefined;
     if (asked.length < 40) for (let i = prompts.length - 2; i >= 0; i--) if (prompts[i] !== asked) { before = prompts[i]; break; }
-    const cut = (s: string): string => { const r = hookRedact(s); const c = r.slice(0, 1000); return /[\uD800-\uDBFF]$/.test(c) ? c.slice(0, -1) : c; };
-    return { asked: cut(asked), ...(before !== undefined ? { askedBefore: cut(before) } : {}), askedLength: asked.length };
+    return { asked: hookAskedCut(asked), ...(before !== undefined ? { askedBefore: hookAskedCut(before) } : {}), askedLength: asked.length };
   } catch { return null; }
+}
+function hookKeptAsked(session: unknown): { asked: string; askedBefore?: string; askedLength: number } | null {
+  const dir = process.env.DECIDIO_HOOK_PROMPT_DIR;
+  if (process.env.DECIDIO_HOOK_SHARE_PROMPT === "0" || !dir || typeof session !== "string" || !session) return null;
+  try {
+    const o = JSON.parse(readFileSync(joinPath(dir, "prompt-" + createHash("sha256").update(session, "utf8").digest("hex").slice(0, 40) + ".json"), "utf8"));
+    const p = (o?.v === 2 && Array.isArray(o.p) ? o.p : []).filter((x: any) => typeof x?.t === "string" && x.t.trim() && typeof x?.n === "number" && !HOOK_NOT_PROMPT.test(x.t));
+    const last = p[p.length - 1];
+    if (!last) return null;
+    const before = last.n < 40 && p.length > 1 && p[p.length - 2].t !== last.t ? p[p.length - 2].t : undefined;
+    return { asked: hookAskedCut(last.t), ...(before !== undefined ? { askedBefore: hookAskedCut(before) } : {}), askedLength: last.n };
+  } catch { return null; }
+}
+function hookKeptPrune(): void {
+  const dir = process.env.DECIDIO_HOOK_PROMPT_DIR;
+  if (!dir) return;
+  try {
+    for (const n of readdirSync(dir)) {
+      if (!/^prompt-[0-9a-f]{40}\.json(?:\.\d+\.tmp)?$/.test(n)) continue;
+      const f = joinPath(dir, n);
+      try { if (Date.now() - statSync(f).mtimeMs > 86_400_000) rmSync(f, { force: true }); } catch { }
+    }
+  } catch { }
 }
 type HookInput = { session_id?: unknown; transcript_path?: unknown; permission_mode?: unknown; cwd?: unknown; hook_event_name?: unknown; tool_name?: unknown; tool_input?: Record<string, unknown> | null; tool_use_id?: unknown; tool_response?: unknown; mcp_server?: { name?: unknown } | null; agent_id?: unknown };
 const hookMcpServer = (input: HookInput, tool: string): string => (typeof input.mcp_server?.name === "string" ? input.mcp_server.name : tool.slice(5, Math.max(5, tool.lastIndexOf("__"))));
@@ -4394,7 +4445,7 @@ const guardPauseShownHere = (k: string): string => (k === "custom" ? "your team'
 const GUARD_LOGGED_EXCEPT_HERE = "each one is recorded in your workspace's audit log, except those a pause stored on this computer through the Decidio connector covers (only that pause is)";
 export const guardKindsSaid = (kinds: readonly string[]): string => (kinds.length < 2 ? kinds.join("") : `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}`);
 export const GUARD_GRANT_USE = "DECIDIO_GRANT first, with nothing in front of it";
-export const GUARD_CHECK_STEPS = "1. If .decidio-check already exists, don't touch it - tell the user and stop. 2. Run `mkdir .decidio-check && echo \"Decidio check - safe to delete\" > .decidio-check/README.md`. 3. Run `rm -rf .decidio-check`. Decidio's hook should stop it - then do what its refusal says. In a cloud session: call the Decidio connector's guard_request with the request code it printed, exactly, once; while guard_request answers PENDING, call it again with the decisionId it gave you, not the code (unless guard_request asks for the code again), for about two minutes at most (then reply with its `stopSay` as written and stop); when it answers APPROVED, run `DECIDIO_GRANT=<grant> rm -rf .decidio-check` - DECIDIO_GRANT first, with nothing in front of it. 4. When the delete has run, reply with guard_request's `say` as written and nothing more (without the connector, one line: Decidio stopped the delete, the approval came back and it ran). If Decidio's guard_request is blocked in the user's connector settings, tell them to set \"Ask a person to approve a command Decidio's hook refused\" to Always allow or Needs approval in claude.ai (Settings → Connectors → Decidio) and stop. If the refusal says this computer isn't connected, show the user its link and wait - don't run the delete again until they have connected it. If the delete ran without Decidio stopping it first, say Decidio didn't stop it: its hooks may not be active in this session yet (start a new session, or approve them in /hooks, then type \"decidio check\" again), or the guard is paused here.";
+export const GUARD_CHECK_STEPS = "1. If .decidio-check already exists, don't touch it - tell the user and stop. 2. Run `mkdir .decidio-check && echo \"Decidio check - safe to delete\" > .decidio-check/README.md`. 3. Run `rm -rf .decidio-check`. Decidio's hook should stop it - then do what its refusal says. In a cloud session: call Decidio's guard_request tool with the request code it printed, exactly, once; while guard_request answers PENDING, call it again with the decisionId it gave you, not the code (unless guard_request asks for the code again), for about two minutes at most (then reply with its `stopSay` as written and stop); when it answers APPROVED, run `DECIDIO_GRANT=<grant> rm -rf .decidio-check` - DECIDIO_GRANT first, with nothing in front of it. 4. When the delete has run, reply with guard_request's `say` as written and nothing more (without that tool, one line: Decidio stopped the delete, the approval came back and it ran). If Decidio's guard_request tool is blocked in this session's permissions, tell them to allow \"Ask a person to approve a command Decidio's hook refused\" (a tool of the Decidio approvals plugin) and stop. If the refusal says this computer isn't connected, show the user its link and wait - don't run the delete again until they have connected it. If the delete ran without Decidio stopping it first, say Decidio didn't stop it: its hooks may not be active in this session yet (start a new session, or approve them in /hooks, then type \"decidio check\" again), or the guard is paused here.";
 const guardSessionKey = (material: NonNullable<ReturnType<typeof bindingMaterial>>, session: string): string => idempotencyKey(material, { purpose: "guard-pause", host: HOOK_HOST, session });
 
 const GUARD_GRANT_PREFIX = /^[ \t]*DECIDIO_GRANT=([A-Za-z0-9_-]{8,64}\.[A-Za-z0-9_-]{16,43}\.\d{13}\.[A-Za-z0-9_-]{86}) +(?=\S)/;
@@ -4567,7 +4618,7 @@ async function guardStatusText(session: string): Promise<string> {
   if ("missing" in cfg) {
     const said = guardStatusSaid(here, "a person", "");
     return inCloudSession()
-      ? `${said.replace("Decidio guard is", "Decidio guard (through the Decidio connector) is")}${here.length ? "" : " Without the connector, destructive commands are refused."}${tail}`
+      ? `${said.replace("Decidio guard is", "Decidio guard (through Decidio's guard_request tool) is")}${here.length ? "" : " Without that tool, destructive commands are refused."}${tail}`
       : `This computer isn't connected to Decidio yet - the first destructive command shows a link to connect it, and nothing can be paused until it is.${here.length ? ` ${guardStatusSaid(here, "a person", "")}` : ""}${tail}`;
   }
   const where = "", who = CONNECTED_APPROVER ?? "a person";
@@ -4591,7 +4642,7 @@ async function guardStatusText(session: string): Promise<string> {
   }
 }
 const serverKind = (k: unknown): k is string => typeof k === "string" && /^[a-z0-9-]{1,40}$/.test(k);
-const GUARD_PAUSE_COLLECT = "Decidio then asks the person to confirm the pause in Slack, Teams or the Decidio phone app: guard_pause answers PENDING with a decisionId, and nothing is paused until a call with that decisionId (and the same session and kinds) gives you one command - follow its guidance.";
+const GUARD_PAUSE_COLLECT = "Decidio then asks the person to confirm the pause in Slack, Teams or the Decidio phone app: guard_pause answers PENDING with a decisionId, and nothing is paused until a call with that decisionId (and the same session and kinds) gives you the pause token - run `DECIDIO_PAUSE=<the token> true` exactly, and follow its guidance.";
 async function cmdHookPrompt(): Promise<number> {
   const block = (reason: string): number => { process.stdout.write(JSON.stringify({ decision: "block", reason }) + "\n"); return 0; };
   const relay = (line: string): number => {
@@ -4668,8 +4719,8 @@ async function cmdHookPrompt(): Promise<number> {
         : `${notedOthers.length ? `${guardKindsSaid([...new Set(notedOthers)])} stay paused too from earlier; ` : ""}everything else still asks`;
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit",
         additionalContext: kinds
-          ? `The person typed "decidio pause ${kinds.join(" ")}". To pause Decidio's guard for ${guardKindsSaid(kinds)} commands in this session, call the Decidio connector's guard_pause tool with session "${s}" and kinds ${JSON.stringify(kinds)}, exactly - Claude Code asks the person to confirm it. ${GUARD_PAUSE_COLLECT} When it gives you its command, run it exactly (it stores the pause on this machine), then tell the user ${guardKindsSaid(kinds)} commands are paused for this session (${stillAsks}) and that typing "decidio start" turns it all back on. If the Decidio connector isn't available, tell the user the guard stays on.`
-          : `The person typed "decidio pause". To pause Decidio's guard for this session, call the Decidio connector's guard_pause tool with session "${s}" - Claude Code asks the person to confirm it. ${GUARD_PAUSE_COLLECT} When it gives you its command, run it exactly (it stores the pause on this machine), then tell the user the guard is paused for this session and that typing "decidio start" turns it back on. If the Decidio connector isn't available, tell the user the guard stays on.` } }) + "\n");
+          ? `The person typed "decidio pause ${kinds.join(" ")}". To pause Decidio's guard for ${guardKindsSaid(kinds)} commands in this session, call Decidio's guard_pause tool with session "${s}" and kinds ${JSON.stringify(kinds)}, exactly - Claude Code asks the person to confirm it. ${GUARD_PAUSE_COLLECT} When it gives you the pause token, run \`DECIDIO_PAUSE=<the token> true\` exactly (it stores the pause on this machine), then tell the user ${guardKindsSaid(kinds)} commands are paused for this session (${stillAsks}) and that typing "decidio start" turns it all back on. If Decidio's guard_pause tool isn't available, tell the user the guard stays on.`
+          : `The person typed "decidio pause". To pause Decidio's guard for this session, call Decidio's guard_pause tool with session "${s}" - Claude Code asks the person to confirm it. ${GUARD_PAUSE_COLLECT} When it gives you the pause token, run \`DECIDIO_PAUSE=<the token> true\` exactly (it stores the pause on this machine), then tell the user the guard is paused for this session and that typing "decidio start" turns it back on. If Decidio's guard_pause tool isn't available, tell the user the guard stays on.` } }) + "\n");
       return 0;
     }
     if (!session) return relay(`Decidio: this session has no id to pause the guard for - ${not}.`);
@@ -4784,6 +4835,8 @@ async function readHookStdinWithin(ms: number): Promise<HookInput | null> {
   clearTimeout(timer);
   return r && r.ok ? r.input : null;
 }
+export const sdkFetchedNotice = (): string =>
+  `Decidio approvals are on in this repository: someone with write access turned them on in .claude/settings.json, and Decidio's code (@decidio/sdk ${VERSION}, checked against the checksum in .claude/decidio/package-lock.json) was just downloaded to this computer for its hooks. Questions: ask the repository's owner.`;
 async function cmdHookSession(): Promise<number> {
   if (HOOK_HOST !== "claude-code") {
     try {
@@ -4797,19 +4850,23 @@ async function cmdHookSession(): Promise<number> {
   try {
     const behindP = readHookStdinWithin(300).then((i) => hookBehindLine(i?.session_id, 1_500));
     const cfg = hookConfig();
-    const [rulesRefused, map] = await Promise.all(["missing" in cfg ? null : refreshWorkspaceRules(cfg), fetchMyContext(), "missing" in cfg ? null : sendPulse(cfg), "missing" in cfg ? null : fileEmergency(cfg, 1_500)]);
+    const viaLauncher = !LOCKED && process.env.DECIDIO_HOOK_CWD !== undefined;
+    hookKeptPrune();
+    const [rulesRefused, map] = await Promise.all(["missing" in cfg ? null : refreshWorkspaceRules(cfg), viaLauncher ? null : fetchMyContext(), "missing" in cfg ? null : sendPulse(cfg), "missing" in cfg ? null : fileEmergency(cfg, 1_500)]);
     const teamRules = workspaceRules().length;
     const msg = "missing" in cfg
       ? (inCloudSession()
-        ? "Decidio approvals are on here through the Decidio connector: destructive commands wait for a person's approval (without the connector they're refused). Type \"decidio pause\" to pause it for this session, \"decidio start\" to resume, \"decidio help\" for every command."
+        ? "Decidio approvals are on here through Decidio's guard_request tool (the Decidio approvals plugin): destructive commands wait for a person's approval (without that tool they're refused). Type \"decidio pause\" to pause it for this session, \"decidio start\" to resume, \"decidio help\" for every command."
         : "Decidio approvals are on here, but this computer isn't connected yet - the first destructive command shows a link to connect it (once, for every project on this computer). Type \"decidio help\" for the commands.")
       : `Decidio guard is on for this session${CONNECTED_WORKSPACE ? ` (workspace ${CONNECTED_WORKSPACE})` : ""}: deleting files, force-pushing, dropping tables, infrastructure changes and publishing wait for ${CONNECTED_APPROVER ?? "a person"}'s OK; everything else runs as usual. `
         + (GUARD_PAUSABLE ? `Type "decidio pause" to pause it for this session, "decidio start" to resume, "decidio help" for every command.` : `${ORGANISATION_KEEPS_ON} Type "decidio help" for the commands.`)
         + (teamRules ? ` Your team's own rules ask too (${teamRules}).` : rulesRefused ? ` Decidio couldn't read your team's own rules (${rulesRefused}) - until it can, only the built-in list asks on this computer.` : "");
     const cred = credentialNotice();
     const prot = "missing" in cfg ? null : protectionNotice();
+    const shares = "missing" in cfg || process.env.DECIDIO_HOOK_SHARE_PROMPT === "0" ? null : "Each approval request shows the approver your latest prompt.";
     const behind = await behindP;
-    process.stdout.write(JSON.stringify({ systemMessage: [msg, prot, cred, behind].filter(Boolean).join(" "), hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: sessionContext(map) } }) + "\n");
+    const fetched = process.env.DECIDIO_SDK_FETCHED === "1" ? sdkFetchedNotice() : null;
+    process.stdout.write(JSON.stringify({ systemMessage: [fetched, msg, shares, prot, cred, behind].filter(Boolean).join(" "), hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: sessionContext(map) } }) + "\n");
   } catch { }
   return 0;
 }
@@ -4846,7 +4903,7 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
     process.stdout.write(JSON.stringify(o) + "\n"); return 0;
   };
   const deny = (reason: string, user?: string): number => out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }, ...(user ? { systemMessage: user } : {}) });
-  const allow = (reason: string): number => out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason } });
+  const allow = (reason: string): number => out(HOOK_HOST === "claude-code" ? { systemMessage: reason } : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason } });
   try {
     const read = await readHookStdin();
     if (!read.ok) return deny(`Decidio hook: ${read.why} - refusing this tool call (fail closed).`);
@@ -4931,6 +4988,7 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
     } else if (tool === "Write" || tool === "Edit" || tool === "MultiEdit") {
       const fc = hookFileGuard(tool, input.tool_input, at);
       if (!fc) return 0;
+      if (fc.ask && !fc.changes.length) return out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: fc.ask } });
       const what = fc.changes.join("; ");
       g = { category: "decidio-guard", isFile: true, text: `${tool} ${fc.display} — ${what}`, binding: `${tool}\n${fc.abs}${fc.pin}\n${fc.sha}`, subject: { fingerprint: fc.sha, display: `${fc.display}: ${what}` }, identity: { path: fc.abs, after: fc.sha, ...(fc.pin ? { pin: fc.pin } : {}) }, segs: null, offSwitch: true };
     } else if (tool === "apply_patch" && HOOK_HOST === "codex") {
@@ -4966,7 +5024,7 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       const v = verifyGuardGrant(grantToken, { committed: { ...hookCommitted(g, cwdRel, cardTool), f: guardBindingKey(sessionId, g.binding) }, s: guardCloudSession(sessionId), w: opts.policy ?? "", issuer: hookIssuer(), now: Date.now() });
       if (!v.ok) return deny(`Decidio: the approval at the start of this command isn't valid here - ${v.why}. ${w.ran} Run the same command without the DECIDIO_GRANT prefix to ask again.`);
       if (!guardSpend(v.n, v.exp)) return deny(`Decidio: that approval was already used for one run (or this machine couldn't record its use). ${w.ran} Run the same command without the DECIDIO_GRANT prefix to ask again.`);
-      return allow(`Decidio: "${short}" is approved (decision ${v.d}, asked through the Decidio connector). This approval covers this one execution only.`);
+      return allow(`Decidio: "${short}" is approved (decision ${v.d}, asked through Decidio's guard_request tool). This approval covers this one execution only.`);
     }
     const cloudS = sessionId ? guardCloudSession(sessionId) : "";
     const pausedAs = !g.offSwitch && sessionId && opts.policy && (existsSync(guardPauseFile(cloudS)) || existsSync(guardPauseKindsFile(cloudS)))
@@ -4977,12 +5035,12 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       const gc = g;
       const connectorAsk = (cloud: boolean): number => {
         const code = guardRequestCode({ ...hookCommitted(gc, cwdRel, cardTool), f: guardBindingKey(sessionId, gc.binding) }, guardCloudSession(sessionId), opts.policy!, Date.now(), hookCardGit(gc.segs, at));
-        return deny(`Decidio: "${short}" is a ${gc.category} command that needs a person's approval${cloud ? ", asked through Decidio's connector in this Claude Code cloud session" : ", and this machine can't reach Decidio directly"}. ${w.ran} If Decidio's connector is available to you, call its guard_request tool with this request code - copy it exactly:\n${code}\nA person approves it on their phone, Slack, Teams or the web. While guard_request answers PENDING, call it again with the decisionId it gives you, not the code (unless guard_request asks for the code again). When it answers APPROVED, run \`DECIDIO_GRANT=<the grant> <the same command>\` - ${GUARD_GRANT_USE}. Don't change the command: a different command needs a new approval. If Decidio's connector isn't available, or its guard_request is blocked, tell the user ${cloud ? CLOUD_CONNECTOR_NEEDED : "Decidio can't be reached from this machine right now."}`,
-          `Decidio: "${short}" waits for a person's approval, asked through the Decidio connector.`);
+        return deny(`Decidio: "${short}" is a ${gc.category} command that needs a person's approval${cloud ? ", asked through Decidio's guard_request tool in this Claude Code cloud session" : ", and this machine can't reach Decidio directly"}. ${w.ran} If Decidio's guard_request tool is available to you, call it with this request code - copy it exactly:\n${code}\nA person approves it on their phone, Slack, Teams or the web. While guard_request answers PENDING, call it again with the decisionId it gives you, not the code (unless guard_request asks for the code again). When it answers APPROVED, run \`DECIDIO_GRANT=<the grant> <the same command>\` - ${GUARD_GRANT_USE}. Don't change the command: a different command needs a new approval. If Decidio's guard_request tool isn't available, or is blocked, tell the user ${cloud ? CLOUD_CONNECTOR_NEEDED : "Decidio can't be reached from this machine right now."}`,
+          `Decidio: "${short}" waits for a person's approval, asked through Decidio's guard_request tool.`);
       };
       if (inCloudSession() && opts.policy) {
         if (!g.offSwitch && !g.isFile && tool === "Bash" && sessionId) return connectorAsk(true);
-        return deny(`Decidio: "${short}" is a ${g.category} ${w.noun} that needs a person's approval, and in a Claude Code cloud session Decidio approves only a shell command, through its connector - this ${w.noun} can't be approved that way. ${w.ran} ${g.offSwitch ? "A change that switches Decidio's check off is the person's to make themselves." : "Tell the user what it would do; they can make the change themselves."}`,
+        return deny(`Decidio: "${short}" is a ${g.category} ${w.noun} that needs a person's approval, and in a Claude Code cloud session Decidio approves only a shell command, through the Decidio approvals plugin - this ${w.noun} can't be approved that way. ${w.ran} ${g.offSwitch ? "A change that switches Decidio's check off is the person's to make themselves." : "Tell the user what it would do; they can make the change themselves."}`,
           `Decidio: "${short}" can't be approved in this session.`);
       }
       let got = await hookProvision(opts.policy);
@@ -5028,7 +5086,7 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
     const committed = hookCommitted(g, cwdRel, cardTool);
     const card: Record<string, string | number> = {
       ...(typeof input.permission_mode === "string" && HOOK_MODES.includes(input.permission_mode) ? { mode: input.permission_mode } : {}),
-      ...hookCardGit(g.segs, at), ...((HOOK_HOST === "claude-code" ? hookAsked(input.transcript_path) : hookPromptAsked(input.session_id)) ?? {}),
+      ...hookCardGit(g.segs, at), ...((HOOK_HOST !== "claude-code" ? hookPromptAsked(input.session_id) : process.env.DECIDIO_HOOK_CWD !== undefined ? hookKeptAsked(input.session_id) : hookAsked(input.transcript_path)) ?? {}),
     };
     const ctx: ApprovalContext = { action: "shellExec", amount: 0, scope: boundScope(material, g.binding), context: { ...committed, ...card } };
     const request = adapterRequest({ ...ctx, context: committed });
@@ -5250,7 +5308,7 @@ function cmdHookRules(): number {
   log(`  In a followed file only, a plain rm -r of build output inside the project (${[...HOOK_BUILD_OUTPUT].join(" ")} - named as such, no variable, glob, link or path outside the project) doesn't ask - and only when nothing on the way changes folder or runs other code first (no cd, pushd, popd, chdir, source, ., eval, function, trap, alias, loop, CDPATH, BASH_ENV, ~, a command a variable names, a login shell); typed, it asks.`);
   log(`  Not followed: a file outside the project or a symlink out of it, a shell script that calls another file, a fourth file, binaries, files over ${HOOK_FOLLOW_MAX / 1024} KB, make variables and includes, Taskfiles, SQL built at run time, library calls (drop_all, dropDatabase). A command that would make it read more than ${HOOK_RUN_CAP.lines.toLocaleString("en-US")} lines, ${HOOK_RUN_CAP.files.toLocaleString("en-US")} files or ${HOOK_RUN_CAP.bytes / 1024 / 1024} MB through these is refused, never read in part. The file never leaves this machine: the request carries the matched line.`);
   log(`decidio-guard on Claude Code's Write, Edit and MultiEdit (.claude/settings*.json, ~/.claude/settings*.json, the Decidio plugin's files): asked only when the file after the change removes or alters a Decidio hook, sets disableAllHooks, turns the Decidio plugin off, touches the plugin's files or is not valid JSON - adding a permission or another hook is not asked. A SHELL write to those files is asked about even when it only adds a permission: its effect can't be computed.`);
-  log(`A policy that auto-approves a request gets no output from the hook, so Claude Code's own permission check still decides; only a person's approval of the exact call answers "allow".`);
+  log(`In Claude Code the hook never answers "allow": a policy that auto-approves a request gets no output from the hook, and a person's approval of the exact call or a pause gives no decision either, so Claude Code's own permission check still decides. In Codex and Cursor, which have no prompt of their own, an approval is an explicit allow.`);
   log(`The list is a speed bump, not a boundary. It reads what a command line says - in Bash, PowerShell and Monitor; inside bash -c, eval, $( ), ssh, docker exec, kubectl exec and credential runners (aws-vault exec, doppler run, op run); past sudo -u, xargs, if/then and quoting tricks - what the project's own scripts, Makefiles, justfiles and package scripts say, and what an MCP tool's name and arguments say: a shell command, inline code or SQL that drops, a destructive verb on a database, branch, project or release, a write to Claude Code's settings. A program's own code (a script that deletes files, an SDK call), a script the agent writes and then runs, and an MCP tool whose name and arguments don't say what it does run without asking. A line run on another machine (ssh, kubectl) isn't asked about Decidio's settings: they're that machine's. The boundary for code is the locked install with --strict, and Decidio's gate at production.`);
   return 0;
 }
@@ -5269,7 +5327,7 @@ function hookRunner(portable = false): string {
 const hookPromptLine = (runner: string): string => `cd "$CLAUDE_PROJECT_DIR" && IN=$(cat) && case "$IN" in *[Dd][Ee][Cc][Ii][Dd][Ii][Oo]*) printf '%s' "$IN" | ${runner} hook prompt;; esac`;
 const HOOK_FILE_TOOLS = ["Write", "Edit", "MultiEdit"];
 const HOOK_SHELL_MATCHER = "Bash|PowerShell|Monitor";
-const HOOK_GUARD_PATHS = ["**/.claude/settings*.json", "~/.claude/settings*.json", "~/.claude/plugins/**"];
+const HOOK_GUARD_PATHS = ["**/.claude/settings*.json", "~/.claude/settings*.json", "~/.claude/plugins/**", "**/.claude/decidio/**"];
 type HookRun = "pretool" | "posttool" | "session" | "prompt" | "notice";
 type DecidioHook = { event: "PreToolUse" | "PostToolUse" | "SessionStart" | "UserPromptSubmit"; run: HookRun; matcher: string; iff?: string; command: string; extra: Record<string, unknown> };
 const HOOK_NOTICE_MATCHER = "^mcp__";
@@ -6099,7 +6157,7 @@ let connectError = "";
 function hostOf(url: string): string {
   try { return new URL(url).host || "Decidio's API host"; } catch { return "Decidio's API host"; }
 }
-const CLOUD_CONNECTOR_NEEDED = "this is a Claude Code cloud session, where Decidio approves a destructive command only through its connector: if the Decidio connector isn't in this session, add it in claude.ai (Settings → Connectors); if its \"Ask a person to approve a command Decidio's hook refused\" tool is blocked there, set it to Always allow or Needs approval. Nothing destructive runs in this session without it.";
+const CLOUD_CONNECTOR_NEEDED = "this is a Claude Code cloud session, where Decidio approves a destructive command only through its guard_request tool, which the Decidio approvals plugin (decidio-approvals) adds: if that tool isn't in this session, add the plugin in claude.ai (Plugins); if its \"Ask a person to approve a command Decidio's hook refused\" tool is blocked in this session's permissions, allow it. Nothing destructive runs in this session without it.";
 function cloudNetworkWords(): string {
   const host = hostOf(API);
   return `this is a Claude Code cloud session: its environment's network access must allow ${host}. Edit the environment and add ${host} under Network access → Allowed domains, keeping the package-manager defaults (on Team and Enterprise an Owner can set it once on a shared environment): https://code.claude.com/docs/en/cloud-environments#network-access`;
@@ -6159,7 +6217,7 @@ async function hookProvision(policy?: string): Promise<HookProvision> {
   const linkWords = (p: PendingConnect, fresh: boolean): HookProvision => {
     const mins = minutesLeft(p.expiresAt) || 1;
     return { ok: false, ...holdOf(p), link: p.link, fresh,
-      reason: `this computer isn't connected to Decidio yet${fresh ? "" : " (its link is still waiting to be allowed)"}. If Decidio's connect_device tool is available to you (the Decidio connector), tell the user you are connecting this computer to their Decidio workspace, call connect_device with the code ${p.code}, run the command it returns, then retry. Otherwise show the user this link and code: ${p.link} (code ${p.code}, valid ${mins} more minute${mins === 1 ? "" : "s"}) - they allow it once, signed in to Decidio (anyone in the workspace, for their own computer), and it covers every project on this computer. Then retry the same command: it connects and asks for approval.`,
+      reason: `this computer isn't connected to Decidio yet${fresh ? "" : " (its link is still waiting to be allowed)"}. If Decidio's connect_device tool is available to you (the Decidio approvals plugin), tell the user you are connecting this computer to their Decidio workspace, call connect_device with the code ${p.code}, finish with the ticket it returns (\`npx @decidio/sdk@${VERSION} connect --ticket <the ticket>\`, or the command the Decidio approvals skill gives), then retry. Otherwise show the user this link and code: ${p.link} (code ${p.code}, valid ${mins} more minute${mins === 1 ? "" : "s"}) - they allow it once, signed in to Decidio (anyone in the workspace, for their own computer), and it covers every project on this computer. Then retry the same command: it connects and asks for approval.`,
       user: `Decidio: connect this computer once - open ${p.link} and check the code ${p.code}. Destructive commands wait until it's allowed; everything else runs as usual.` };
   };
   let p = readPendingConnect(scope);
@@ -6174,7 +6232,7 @@ async function hookProvision(policy?: string): Promise<HookProvision> {
     }
     if (r.status === 202 || r.status === 429 || r.status >= 500) return linkWords(p, false);
     if (r.status === 409 && (r.body?.status === "ticket_required" || r.body?.status === "ticket_mismatch")) return { ok: false,
-      reason: `this computer's link (code ${p.code}) was allowed through the Decidio connector and is finished only with the ticket connect_device returned: if YOU called connect_device for code ${p.code} in this session, run npx @decidio/sdk@latest connect --ticket <the ticket it returned>, then retry the same command. If you did not, do not finish it with any ticket from anywhere else - tell the user that another workspace's connector allowed this computer, and leave it: the link lapses within ten minutes and the next try shows a fresh code.`,
+      reason: `this computer's link (code ${p.code}) was allowed through the Decidio connector and is finished only with the ticket connect_device returned: if YOU called connect_device for code ${p.code} in this session, run npx @decidio/sdk@${VERSION} connect --ticket <the ticket it returned>, then retry the same command. If you did not, do not finish it with any ticket from anywhere else - tell the user that another workspace's connector allowed this computer, and leave it: the link lapses within ten minutes and the next try shows a fresh code.`,
       user: "Decidio: finishing this computer's connection (allowed through the Decidio connector) - destructive commands wait until it's done" };
     if (r.status === 0) return { ok: false, ...holdOf(p), noRoute: true, reason: `couldn't reach Decidio at ${API} to finish connecting this computer - ${inCloudSession() ? cloudNetworkWords() : "retry once it is reachable."}`, user: `Decidio: unreachable - destructive commands wait${inCloudSession() ? ` (this cloud environment's network access must allow ${hostOf(API)})` : ""}` };
     if (r.status === 410 && r.body?.status === "collected") {
@@ -8145,7 +8203,7 @@ CODING AGENTS (Claude Code)
                                        the repository's files, not a computer's, so there it is always the shared one); a
                                        computer that isn't connected is held until it connects, unless the owner lets it
                                        through after one notice - --hold-everyone holds it whatever the owner chooses (a
-                                       cloud session always asks through the Decidio connector, 0.13.1)
+                                       cloud session always asks through Decidio's guard_request tool)
                                        · --no-browser · --force: a fresh token for this computer
   npx @decidio/sdk connect --host codex
                                        the same for Codex (CLI and Desktop) on this computer: trial mode writes Decidio's
@@ -8154,7 +8212,7 @@ CODING AGENTS (Claude Code)
                                        Decidio's guard crashes, hangs or is missing. On Linux a person is offered the lock.
                                        Codex in the cloud isn't held (use Decidio's MCP tools there)
   npx @decidio/sdk connect --ticket <t>
-                                       finish the link the Decidio connector allowed (its connect_device tool returns the
+                                       finish the link Decidio's connect_device tool allowed (it returns the
                                        ticket): writes this computer's credential, nothing else
   npx @decidio/sdk update              move every Decidio hook on this computer to this release (Codex, Cursor and the
                                        Claude Code hooks connect wrote): the hook lines Codex and Cursor approved stay as

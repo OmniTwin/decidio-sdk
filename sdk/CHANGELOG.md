@@ -7,6 +7,49 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.0 - Decidio approvals for a whole repository, with no npx in the hooks (2026-12-11)
+
+- **An approval no longer skips Claude Code's own permission prompt.** Once a person approves a held command, or the person
+  pauses the guard, Decidio's Claude Code hook now returns no permission decision (exit 0, with a line for the person) instead
+  of `allow`. Claude Code's own check then decides as usual: in auto mode the command runs; a permission mode or rule that would
+  ask still asks, and a deny rule still refuses. Decidio only adds a check. Codex and Cursor keep an explicit allow, since they
+  have no prompt of their own. On upgrade: nothing to do; in a mode that asks, an approved command now shows Claude Code's prompt
+  as well.
+- **Through the Decidio approvals plugin or a repository's committed launcher, the hook no longer reads the Claude Code session
+  transcript.** The launcher keeps each prompt the person types (the session's last two, on that computer only, removed when a
+  later session starts once a day old); when a command needs a person's approval, the hook sends the latest one, masked and cut
+  to 1,000 characters, so the approver still sees what was asked. A prompt Claude Code reports the person didn't type is not
+  kept, and `DECIDIO_HOOK_SHARE_PROMPT=0` still keeps and sends none. Where approvals are on, the session's first line now says
+  that the approver sees the latest prompt. A settings-file install (`connect`) is unchanged. On upgrade: nothing to do.
+- **The session hook of the Decidio approvals plugin (and of a repository's committed launcher) gives Claude only Decidio's
+  fixed guard sentence**, not the person's Decidio context; that comes from Decidio's connector or `decidio` plugin. A
+  settings-file install (`connect`) is unchanged.
+- **The Claude Code plugin `decidio-approvals` 0.16.0 runs this release with no `npx`.** It pins `@decidio/sdk` in its own
+  `package.json` with a `package-lock.json` (sha512 per package); Claude Code installs them when the plugin is installed, and
+  every hook runs that copy with Node directly. The plugin no longer installs the `decidio` plugin with it, and brings its own
+  connection to Decidio (`https://mcp.decidioai.com/mcp/coding`) for the four tools the hooks use: `guard_request`,
+  `guard_pause`, `connect_device` and `enable_guard`.
+- **"Enable Decidio" turns approvals on for a repository.** It copies the plugin's launcher to `.claude/decidio/launch.mjs`
+  with its `package.json` and `package-lock.json`, and adds Decidio's hooks to `.claude/settings.json`. For a computer
+  without the plugin, the launcher downloads the same pinned packages from npm into a per-user cache folder, checked against
+  the lockfile's checksums, and runs nothing if one differs.
+- **Claude Code asks the person before a write adds Decidio's hooks to a settings file**, in its own dialog, saying what
+  changes and for whom. A change that removes or alters the repository's committed hooks (lines running
+  `.claude/decidio/launch.mjs`) is asked about like any other change to Decidio's hooks.
+  The dialog is shown only when `.claude/decidio/launch.mjs` is this release's launcher (`LAUNCHER_SHA256`); with the
+  launcher missing or different, the write is a full Decidio approval request instead. Changing, moving or deleting a file
+  in `.claude/decidio/` once it exists is asked about too, from the file tools and from the shell; creating it is not.
+  `hook install` and `hook lock` add the matching Write, Edit and MultiEdit filters (31 handlers).
+- **The session says once when Decidio's code was downloaded for a repository's hooks**: that someone with write access
+  turned approvals on, which version was downloaded and the checksum it was checked against.
+- **Messages for a cloud session name the plugin's tools, not the connector.** A refused command in a Claude Code cloud
+  session asks through Decidio's `guard_request` tool, which the Decidio approvals plugin adds; the words say to add the
+  plugin, or to allow the tool in the session's permissions. `decidio check`'s steps say the same.
+- Upgrade: with `decidio-approvals` installed, update it from the marketplace. A repository whose `.claude/settings.json`
+  holds Decidio's older `npx -y @decidio/sdk@<version> hook ...` lines keeps working without the plugin; with the plugin,
+  both would check the same command, so run "Enable Decidio" again to move the repository to the launcher (a person approves
+  removing the old lines).
+
 ## 0.26.1 - the Claude Code plugins declare the hosts they reach (2026-12-10)
 
 - **No change to the SDK's code or behavior.** The version moves so the Claude Code plugins published with it reach the
