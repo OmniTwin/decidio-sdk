@@ -2438,7 +2438,7 @@ function hookWriteTargets(s: HookSegment): string[] {
   const p = s.program;
   if (["tee", "sponge", "rm", "unlink", "truncate", "rd", "rmdir", "set-content", "add-content", "out-file", "clear-content", "remove-item", "ri", "del", "erase", "new-item", "ni", "tee-object"].includes(p)) out.push(...files);
   else if (["plistbuddy", "install", "ditto", "rsync"].includes(p) || (p === "plutil" && !/^-(p|lint|help)$/.test(s.args[0] ?? ""))) out.push(...files);
-  else if (p === "sed" && s.args.some((a) => /^-[A-Za-z]*i/.test(a) || /^--in-place(=|$)/.test(a))) out.push(...files);
+  else if (p === "sed" && s.args.some((a) => /^-[A-Za-z]*i/.test(a) || /^--i/.test(a))) out.push(...files);
   else if (["mv", "move", "move-item", "mi", "cp", "copy", "copy-item", "cpi"].includes(p)) {
     const t = s.args.findIndex((a) => a === "-t" || a === "--target-directory");
     const tdir = t >= 0 ? s.args[t + 1] : s.args.find((a) => a.startsWith("--target-directory="))?.slice(19);
@@ -2490,15 +2490,62 @@ function hookReadOnlySeg(s: HookSegment): boolean {
   if (/^\$\w+\s*=\s*('[^']*'|"[^"$`]*")\s*;?$/.test(raw)) return true;
   const bare = raw.replace(/'[^']*'/g, "''").replace(/\d?>&\d/g, "").replace(/\d?>\s*(\/dev\/null|\$null|nul)\b/gi, "");
   if (/[(){}`>]|\$\(|::|<\(|(^|[^&])&([^&]|$)/.test(bare)) return false;
+  const unset = raw.replace(/^(?:(?:LC_[A-Z]+|LANG|LANGUAGE)=[\w.@-]*\s+)+/, "");
+  if (/^[A-Za-z_]\w*=/.test(unset)) return false;
+  const first = unset.split(/\s+/)[0]!.replace(/^["']|["']$/g, "");
+  if (/[\\/]/.test(first) && !/^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\/[\w.-]+$/.test(first)) return false;
   const p = basename(s.program.replace(/\\/g, "/")).toLowerCase().replace(/\.exe$/, "");
   if (HOOK_READ_PROGRAMS.has(p)) return true;
-  if (p === "git") return ["diff", "log", "show", "status", "blame", "add", "commit"].includes(hookSub(s)) && !s.args.some((a) => /^--output(=|$)/.test(a));
+  if (p === "git") {
+    let k = 0;
+    while (s.args[k] === "--no-pager" || (s.args[k] === "-C" && s.args[k + 1] !== undefined)) k += s.args[k] === "-C" ? 2 : 1;
+    return ["diff", "log", "show", "status", "blame", "add", "commit"].includes(s.args[k] ?? "") && !s.args.some((a) => /^--(output|ext-diff)(=|$)/.test(a));
+  }
   if (p === "sed") return s.args[0] === "-n" && /^['"]?\d+(,\d+)?p['"]?$/.test(s.args[1] ?? "");
   if (p === "find") return !s.args.some((x) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(x));
   if (p === "defaults") return /^(read|read-type|domains|find|help)$/i.test(s.args.find((a) => !a.startsWith("-")) ?? "");
   if (p === "plutil") return /^-(p|lint|help)$/.test(s.args[0] ?? "");
   if (p === "profiles") return /^(list|show|status|help|version|validate)$/i.test(s.args.find((a) => !a.startsWith("-")) ?? "");
   return false;
+}
+const HOOK_PLAIN_READERS: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "cat", "head", "tail", "ls", "wc", "diff"]);
+const HOOK_SED_PRINT = /^(?:(?:\d+|\$|\/[^/\\;\n]*\/)(?:,(?:\d+|\$|\/[^/\\;\n]*\/))?p)(?:;(?:\d+|\$|\/[^/\\;\n]*\/)(?:,(?:\d+|\$|\/[^/\\;\n]*\/))?p)*$/;
+export function hookPlainRead(cmd: string): boolean {
+  if (/[^\x20-\x7e\t\n\r]/.test(cmd)) return false;
+  const parts: string[][] = [[]];
+  let i = 0;
+  const s = cmd.replace(/\s+$/, "");
+  while (i < s.length) {
+    const c = s[i]!;
+    if (c === " " || c === "\t") { i++; continue; }
+    if (c === "\n" || c === "\r") return false;
+    if (s.startsWith("&&", i) || s.startsWith("||", i)) { parts.push([]); i += 2; continue; }
+    if (c === "|" || c === ";") { parts.push([]); i++; continue; }
+    const redir = /^(?:[12]?>|&>)\s*\/dev\/null(?=\s|$|[;|&])/.exec(s.slice(i));
+    if (redir) { i += redir[0].length; continue; }
+    let w = "";
+    while (i < s.length && !/[\s|;&]/.test(s[i]!)) {
+      const ch = s[i]!;
+      if (ch === "'") { const e = s.indexOf("'", i + 1); if (e < 0) return false; w += s.slice(i + 1, e); i = e + 1; continue; }
+      if (ch === '"') { const e = s.indexOf('"', i + 1); if (e < 0) return false; const q = s.slice(i + 1, e); if (/[$`\\!\n]/.test(q)) return false; w += q; i = e + 1; continue; }
+      if (/[$`(){}<>\\!\n]/.test(ch)) return false;
+      w += ch; i++;
+    }
+    if (i < s.length && s[i] === "&" && !s.startsWith("&&", i)) return false;
+    parts[parts.length - 1]!.push(w);
+  }
+  if (parts.some((p) => !p.length)) return false;
+  return parts.every(([prog, ...args]) => {
+    const p = basename(prog!.replace(/\\/g, "/"));
+    if (prog !== p && !/^\/(?:usr\/)?bin\/[a-z]+$/.test(prog!)) return false;
+    if (HOOK_PLAIN_READERS.has(p)) return true;
+    if (p === "sed") {
+      const at = args.findIndex((a) => !a.startsWith("-")), opts = at < 0 ? args : args.slice(0, at);
+      return at >= 0 && opts.includes("-n") && opts.every((o) => o === "-n" || o === "-E" || o === "-r") && HOOK_SED_PRINT.test(args[at]!) && args.slice(at + 1).every((a) => !a.startsWith("-"));
+    }
+    if (p === "git") return ["diff", "log", "show"].includes(args[0] ?? "") && !args.some((a) => /^--(?:output|ext-diff)(?:=|$)/.test(a));
+    return false;
+  });
 }
 function hookNamesGuarded(text: string): string | null {
   const one = HOOK_GUARD_TEXT_ALL.exec(text);
@@ -2579,7 +2626,7 @@ function hookGuardHits(segs: HookSegment[], at: HookAt, cmd?: string): Array<{ k
     else if (/\/actions\/workflows\/[^\s/]+\/dispatches\b/i.test(s.raw) && /emergency:/i.test(s.raw))
       hits.push({ key: `dispatch:${s.raw}`, display: s.raw.slice(0, 200) });
   });
-  if (!hits.length) {
+  if (!hits.length && !(cmd !== undefined && hookPlainRead(cmd))) {
     const text = cmd ?? segs.map((s) => s.raw).join("\n");
     const acts = (s: HookSegment): boolean => !hookReadOnlySeg(s) && !hookMentionSkips(s);
     const half = /\.(codex|claude|decidio)\b|\bhooks\.json\b|\bconfig\.toml\b|\bsettings[\w.-]*\.json\b|com\.anthropic\.claudecode/i;
@@ -3593,7 +3640,7 @@ const hookIsOurs = (h: any): boolean => typeof h?.command === "string" && /\bhoo
 export const hookIsCommittedLine = (h: any): boolean => typeof h?.command === "string"
   && /[\\/]\.claude[\\/]+decidio[\\/]+launch\.mjs["']?\s+(?:pretool|posttool|session|prompt|notice)\b/.test([h.command, ...(Array.isArray(h.args) ? h.args.filter((x: unknown) => typeof x === "string") : [])].join(" "));
 export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json (with its launcher in .claude/decidio/), so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
-export const LAUNCHER_SHA256 = "edee8dd07469b937d8b2e7ed693cedfb56633ff57c746bd5b0c68dc374b2e3c2";
+export const LAUNCHER_SHA256 = "a26b98be8f529031abb17fca3cc0cd37310857d6727ef45965fc0188d4cafeda";
 export const launcherSha256 = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 function hookLauncherMismatch(at: HookAt): string | null {
   let text: string;
@@ -3687,6 +3734,7 @@ function hookFileGuard(tool: string, ti: unknown, at: HookAt, given?: { before: 
 }
 
 export const SETUP_COMMIT_FILES = [".claude/settings.json", ".claude/decidio/launch.mjs", ".claude/decidio/package.json", ".claude/decidio/package-lock.json"] as const;
+export const SETUP_COMMIT_EXACT = `git add ${SETUP_COMMIT_FILES.join(" ")} && git commit -m "Turn on Decidio approvals"`;
 const SETUP_PATH = String.raw`(?:\./)?(?:\.claude/settings\.json|\.claude/decidio/(?:launch\.mjs|package\.json|package-lock\.json)?|\.claude/decidio)`;
 const SETUP_ARG = String.raw`(?:${SETUP_PATH}|"${SETUP_PATH}"|'${SETUP_PATH}')`;
 const SETUP_MESSAGE = String.raw`-m (?:'[^'\n]{1,200}'|"[^"\n$\x60\\!]{1,200}")`;
@@ -4969,7 +5017,8 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
     hookAnswered = true;
     process.stdout.write(JSON.stringify(o) + "\n"); return 0;
   };
-  const deny = (reason: string, user?: string): number => out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }, ...(user ? { systemMessage: user } : {}) });
+  let denyNote = "";
+  const deny = (reason: string, user?: string): number => out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason + denyNote }, ...(user ? { systemMessage: user } : {}) });
   const allow = (reason: string): number => out(HOOK_HOST === "claude-code" ? { systemMessage: reason } : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason } });
   try {
     const read = await readHookStdin();
@@ -5045,6 +5094,9 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       if (!rule) { try { followed = hookFollow(segs, at); rule = followed?.rule ?? null; } catch (e: any) { return unread(e); } }
       if (tool === "Bash" && !grantToken && inCloudSession() && opts.policy && (!rule || rule.category === "decidio-guard") && hookSetupCommit(command, segs, at))
         return out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: GUARD_TURN_ON_ASK } });
+      if (tool === "Bash" && !grantToken && inCloudSession() && opts.policy && rule?.category === "decidio-guard" && /\bgit\b/.test(command) && /\bcommit\b/.test(command)
+        && /\.claude[\\/]+(?:settings\.json|decidio)/.test(command) && hookSetupCommit(SETUP_COMMIT_EXACT, hookSegments(SETUP_COMMIT_EXACT), at))
+        denyNote = ` To commit Decidio's setup, run exactly this one line instead - Claude Code then asks the person to confirm it: ${SETUP_COMMIT_EXACT}`;
       if (!rule) return 0;
       const canonical = command.replace(/\s+/g, " ").trim();
       const base = rule.where && rule.where !== "here" ? { fingerprint: null, display: "text-only (runs on another machine or in a container)" } : hookSubject(rule.category, segs, cwdAbs, projectDir, at, command);

@@ -7,6 +7,24 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.2 - a fast, quiet "Enable Decidio" (2026-12-12)
+
+- **Enable Decidio is one command.** The Decidio approvals plugin's launcher takes
+  `node "<plugin>/hooks/decidio-hook.mjs" enable --policy=<key>`: it copies the launcher and its lockfile to `.claude/decidio/`
+  and adds Decidio's hooks to `.claude/settings.json`, keeping every other setting and hook. Claude Code asks the person first,
+  in its own dialog, for exactly that command. It changes nothing when Decidio's hooks are already there, a file in
+  `.claude/decidio/` differs, `.claude` is a link or the key isn't one. The skill uses it instead of writing the hooks by hand.
+  On upgrade: nothing to do; repositories already turned on keep working.
+- **The first download starts earlier.** After enabling, the repository's launcher downloads Decidio's pinned code in the
+  background, so the first hooked command doesn't wait for it.
+- **The setup commit's refusal names the line to use.** In a Claude Code cloud session, a commit of Decidio's setup files in
+  another form (a multi-line message) is still refused; the refusal now ends with the one line that gets the person's dialog.
+- **Plain reads of Decidio's own files run.** `grep`, `cat`, `head`, `tail`, `ls`, `wc`, `diff`, `sed -n '<address>p'` and
+  `git diff|log|show` on `.claude/settings.json` or `.claude/decidio/` are no longer refused when the line only reads (patterns
+  in quotes with `|`, `(` or `=>` included). Anything else naming those files still waits for a person. Also now waiting for a
+  person: `sed --i…` (GNU sed's abbreviation of `--in-place`), `git -c … diff`, a variable set in front (`GIT_EXTERNAL_DIFF=… git
+  diff`), `git diff --ext-diff` and a reader run from a path (`./cat`) on those files.
+
 ## 0.27.1 - "Enable Decidio" works in a Claude Code cloud session (2026-12-11)
 
 - **The setup's commit can be confirmed in a cloud session.** Once a repository's Decidio hooks were on, Claude Code's usual

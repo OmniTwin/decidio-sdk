@@ -6,6 +6,12 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.27.2 - the version moves with @decidio/sdk (2026-12-12)
+
+- **No change to the package's code or behavior.** The version moves with `@decidio/sdk` 0.27.2, a release for Claude
+  Code's Decidio approvals setup.
+- Upgrade: nothing to do.
+
 ## 0.27.1 - the version moves with @decidio/sdk (2026-12-11)
 
 - **No change to the package's code or behavior.** The version moves with `@decidio/sdk` 0.27.1, a release for Claude
