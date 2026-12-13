@@ -7,6 +7,25 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.4 - PowerShell blocks are read, routine cleanup takes PowerShell's common parameters, and a refused connection reconnects (2026-12-13)
+
+- **A destructive command inside a PowerShell block now asks.** `Remove-Item -Recurse`, a force push, a publish and the other held
+  commands inside `if (…) { … }`, `try { … } catch { … }`, `foreach`, `while`, `switch`, `. { }`, `Invoke-Command -ScriptBlock { }`
+  or `Start-Job { }` ran without a request before; they wait for a person now, from Claude Code's PowerShell tool and from Codex. A
+  delete of `node_modules` inside a block asks too; sent on its own, it runs.
+- **Routine cleanup in PowerShell accepts the common parameters.** `Remove-Item -Recurse -Force node_modules` runs with
+  `-ErrorAction` (or `-ea`), `-WarningAction`, `-InformationAction` (space or colon form), `-Verbose` and `-Confirm:$false`. A held
+  delete that names such a folder says how to send it so it runs, when it would, in the shell's own form (`rm -rf` in a POSIX shell,
+  `Remove-Item` in PowerShell); a line that changes folder first gets no such note. In PowerShell, Codex and Cursor, a folder with
+  a link inside or more than 2,000 entries still asks.
+- **A refused computer connection reconnects.** When Decidio refuses this computer's stored connection (revoked, expired, or made
+  for another account), the hook says so and the next try connects the computer again, as it connects one that was never connected.
+  While Decidio itself is unavailable, its refusals don't count: the connection is kept and the command is refused as before.
+  `doctor` says `connect --force` for it, and `connect` names whose connection is in use and how to connect another account.
+- **Waiting lines start with ⏸**, and the session-start text and the line `connect` prints say what waits for a person and what
+  runs without asking.
+- Upgrade: nothing to do.
+
 ## 0.27.3 - "Enable Decidio" commits and pushes; live-system tools ask for any verb but their reads, and routine cleanup runs (2026-12-13)
 
 - **Commands that act on live systems ask for any verb but their reads.** kubectl (and oc), helm, terraform (and tofu, terragrunt),

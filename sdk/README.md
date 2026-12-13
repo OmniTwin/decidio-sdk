@@ -747,7 +747,9 @@ anything in it is held however it is written: `Remove-Item`, `ri`, `del`, `erase
 `-Recurse` or `/s`, and `[IO.Directory]::Delete`. So is a delete whose target the hook can't read (a variable, a wildcard, piped
 input). One command that deletes many files without a recursive flag is held too: `xargs rm`, a delete in a loop over a variable
 (bash, PowerShell or cmd), `rm dir/*` or `rm -f *`, `Get-ChildItem | Remove-Item`. Deleting a file, a pattern such as `rm *.log`,
-or an empty folder runs as before. The hook reads one call at a time: a folder deleted file by file, one call per file, isn't
+or an empty folder runs as before. So does routine cleanup: deleting what an install or build puts back (`node_modules`, `.venv`,
+`__pycache__`, `.next`, and `dist` or `build` where git ignores them), sent as the first command on the line with the folder
+named plainly (in PowerShell, Codex and Cursor, only a folder with no link inside and at most 2,000 entries). The hook reads one call at a time: a folder deleted file by file, one call per file, isn't
 held. Each coding agent is connected on its own: run `connect` once for each one you use.
 
 | Host | Status | How to connect |
