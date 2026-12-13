@@ -7,6 +7,84 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.3 - "Enable Decidio" commits and pushes; live-system tools ask for any verb but their reads, and routine cleanup runs (2026-12-13)
+
+- **Commands that act on live systems ask for any verb but their reads.** kubectl (and oc), helm, terraform (and tofu, terragrunt),
+  pulumi, aws, gcloud, gsutil, az, doctl, fly, vercel, netlify, heroku, firebase, wrangler, railway, eksctl, vault, airflow, amtool
+  and swa now wait for a person on any command but their reads and local ones (`get`, `describe`, `logs`, `plan`, `diff`, `list`,
+  `show`, `login` and the like). The options before the verb are skipped (`kubectl -n prod delete pod x` waits), and so are `npx`,
+  `pnpm exec`, `bun x` and `npm exec`. `kubectl apply`, `kubectl exec`, `helm upgrade`, `fly deploy`, `vercel --prod`, `aws ecs
+  update-service` and `az webapp deploy` ran without a request before. kubectl and helm on a cluster on this machine (kind,
+  minikube, Docker Desktop, k3d, Rancher Desktop, colima, OrbStack) still run, unless the line points elsewhere (`--kubeconfig`,
+  `--server`, `--cluster`, `KUBECONFIG=`). A copy to a bucket (`aws s3 cp`, `gsutil cp`) still runs. Pointing this machine at a production target
+  waits: `kubectl config use-context prod-…`, `gcloud config configurations activate`, `gcloud container clusters get-credentials`,
+  `aws eks update-kubeconfig`, `aws sso login` and `az account set` with a name that has `prod` or `production` in it. So do
+  `ansible-playbook` without `--check`, Spark and YARN cluster jobs, `dvc gc --cloud`, `gh workflow run`, `gh secret set`, `rclone
+  sync` and `azcopy sync --delete-destination`. On upgrade: where these are routine, the person can type `decidio pause infra` for
+  the session.
+- **Machine-wide changes wait.** Anything run as root with `sudo` or `doas`; a kill by name or port (`pkill`, `killall`, `taskkill
+  /IM`, `Stop-Process -Name`, `kill-port`, `kill -1`); a global git setting, `setx`, a User or Machine environment variable, or the
+  registry; a service start, stop or restart; a machine-wide install, upgrade or removal (`winget`, `choco`, `scoop`, `brew
+  upgrade`, `apt upgrade`, `dotnet tool --global`, `playwright install --with-deps`); and the trust store (`dotnet dev-certs
+  --trust`, `certutil -addstore`). So does root's own shell (`sudo -s`, `sudo -i`). `sudo -u <user> <command>` is read as that command, and a command run as root is named by what it
+  does first (`sudo sh -c "rm -rf /srv"` is a folder delete).
+- **More publishing, discarding and data deletes wait.** Approving a pull request (`gh pr review --approve`, or `gh api` to
+  `…/pulls/<n>/reviews` with `event=APPROVE`), pushing a tag (`git push origin v1.4.0`, `git push --tags`), `docker
+  buildx build --push`, `git checkout -- .`, `git checkout HEAD .`, `git checkout -f`, `git restore .` or a folder, `git switch --discard-changes` and `gh
+  pr merge --delete-branch`. One file's `git restore` still runs. `dotnet ef database drop` and `update 0`, `bq rm`, `bq load|query
+  --replace`, `bq cp -f` and `mlflow gc` wait as database deletes.
+- **Routine cleanup runs.** A delete of build output inside the project runs when it is the typed line's first command and nothing
+  runs alongside it: `rm -rf node_modules && npm ci`, `rm -rf .venv`, `find . -type d -name __pycache__ -prune -exec rm -rf {} +`,
+  and `Remove-Item -Recurse` of a folder that holds no link (Windows PowerShell 5.1 deletes what a link inside points at, so
+  `.\node_modules` still asks; so does PowerShell's `rm -r`, which is Remove-Item). `.venv`, `.mypy_cache`, `.ruff_cache` and `.tox` join the build-output names. On the typed line,
+  `build`, `dist`, `out`, `target`, `tmp`, `coverage`, `bin` and `obj` count only where git ignores the folder and tracks nothing inside it, so
+  `rm -rf build` asks in a project that commits `build/`. A `find` runs only when it selects those folders by name (one group of
+  `-name … -o -name …` at most) and follows no links. A line an MCP tool runs on another computer or in its own folder (an SSH or
+  terminal tool) gets none of this. `docker image prune` and `docker builder prune` run.
+- **One exemption is narrower.** A project script's clean of build output runs without a request only when the script is the typed
+  line's first command (`npm run clean` runs; `echo x && npm run clean` asks): a command before it could have turned the folder
+  into a link.
+- **Inline code changing the `.claude` folder waits in more spellings**: Ruby's calls without parentheses, fs-extra however it is
+  loaded, Python's imported and aliased `replace`, `move` and `rmtree`, a `Path` held in a name, and Perl's `rename` and
+  `File::Copy::move`.
+- **Inline deletes and decoded commands wait in more spellings.** A recursive delete in inline code through `` require(`rimraf`) ``,
+  a rimraf subpath or path, a call nested past three parentheses, options before the code (`node --input-type=commonjs -e`,
+  `python3 -X utf8 -c`, `perl -MFile::Path=rmtree -e`, `node --eval=…`, `python3 -c"…"`), fs-extra's `remove` of a folder, and
+  `deno eval` with `Deno.remove`. Inline code that changes `.claude` waits when the call spans several lines or is made on
+  `(require("fs-extra"))`, and when the code names `.claude` as a string of its own and a move, rename or delete verb is written
+  anywhere in it (called in a loop, a function, through a destructuring or an alias, or as a member looked up by a written name), or
+  shells out to a command whose own text starts with `rm`, `mv` or `cp` (`subprocess.run(["rm", "-rf", d])`,
+  `execSync("rm -rf .claude")`). A verb or command the code builds from pieces as it runs is not read. Text decoded by `base64 -d`,
+  `xxd -r` or `openssl enc -d` and piped to a shell or an interpreter (`python3 -m json.tool` included), or run by `sh -c`, `eval`
+  or `source`, waits as pipe-to-shell.
+- **A command after a background `&` or `|&` is read.** `true & rm -rf src` and `sleep 0 & git push --force origin main` ran without a
+  request before; each command on the line is now read on its own (`2>&1`, `&>` and `>&2` are still redirections). A line with an `&` is
+  also read as before, with the `&` as text: it waits, or is refused, if either reading would be.
+- **The waiting text says how to get through.** A command waiting for a person also says the user can type `decidio pause <kind>`
+  to let commands like it run for the session; whoever approves the computer's commands confirms it in Slack, Teams or the Decidio
+  phone app.
+
+- **Enable Decidio commits and pushes.** The Decidio approvals plugin's `enable --policy='<key>'` now, on a branch other than
+  the repository's default branch, commits `.claude/settings.json` and the three `.claude/decidio/` files, and only them, as "Turn
+  on Decidio approvals", and pushes the branch to `origin`. Claude Code's dialog for the command says so, with the branch and any
+  earlier commits the push would also send. On the default branch it commits nothing. It refuses, changing nothing, when other
+  changes are staged or a merge or rebase is in progress. It commits only after Claude Code's dialog asked about it; run from a
+  terminal, it writes the files and commits nothing. On upgrade: nothing to do.
+- **The next command after enabling is checked.** Until Claude Code loads a repository's new hooks, the plugin runs them itself
+  in that session, and each command is checked once.
+- **The turn-on dialog names the files.** `GUARD_TURN_ON_ASK` names the launcher, package.json and package-lock.json.
+- **Inline code that names Decidio's folder in quotes is asked about.** `python3 -c 'shutil.rmtree(".claude/decidio")'` ran
+  without a request before; it is now refused like `rm -rf .claude/decidio`.
+- **Recursive deletes in inline code wait like `rm -rf`.** `node -e 'fs.rmSync("build",{recursive:true})'`, `python3 -c
+  'shutil.rmtree("build")'`, `rimraf build` and `npx rimraf dist` now wait for a person, as `rm -rf build` does; in the project's own
+  scripts (package.json, a Makefile), a clean of build output (`dist`, `build`, `coverage` and the like) still runs. Inline code that
+  names `.claude` and deletes, renames, moves or copies it, copies a folder onto it, or writes Decidio's files, waits too.
+- **Fewer false refusals.** Inline code (`node -e`, `python -c`, ...) that names only the `.claude` folder runs; one naming a
+  file that turns Decidio's check on or off is still asked about. A read-only line may also use `cd <folder>`, `echo`, `printf`,
+  `pwd`, `date` and `stat`. A refusal of a command that only names Decidio's files says how to read them so the command runs, and
+  in a Claude Code cloud session a refusal says the command can't be approved from a cloud session.
+- **A quoted name is caught.** Code naming `.claude/decidio` in quotes (`shutil.rmtree(".claude/decidio")`) is now asked about.
+
 ## 0.27.2 - a fast, quiet "Enable Decidio" (2026-12-12)
 
 - **Enable Decidio is one command.** The Decidio approvals plugin's launcher takes

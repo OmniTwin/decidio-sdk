@@ -2035,7 +2035,7 @@ function hookHoldMs(raw: string | undefined): number {
   return Number.isFinite(n) && n >= 0 ? Math.min(n, HOOK_HOLD_CAP_MS) : HOOK_HOLD_DEFAULT_MS;
 }
 type HookSegment = { program: string; bin: string; args: string[]; raw: string };
-type HookAt = { cwd: string; projectDir: string; home: string; followed?: boolean; posixShell?: boolean };
+type HookAt = { cwd: string; projectDir: string; home: string; followed?: boolean; posixShell?: boolean; remote?: boolean };
 type HookRule = { category: string; summary: string; matches: (segs: HookSegment[], command: string, at: HookAt) => boolean };
 
 const HOOK_WRAPPERS: Record<string, string[]> = {
@@ -2060,8 +2060,28 @@ function hookUnwrapWords(words: string[]): string[] {
   }
   return t;
 }
+let hookAmpSplit = true;
+const HOOK_LONE_AMP = /(?<![&>|<])&(?![&>])/;
+function hookAsText<T>(f: () => T): T {
+  hookAmpSplit = false;
+  try { return f(); } finally { hookAmpSplit = true; }
+}
+function hookSplitAmp(command: string): string {
+  if (!hookAmpSplit || !command.includes("&")) return command;
+  let out = "", q = "";
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (q === "'") { if (c === "'") q = ""; out += c; continue; }
+    if (c === "\\") { out += c + (command[i + 1] ?? ""); i++; continue; }
+    if (q === '"') { if (c === '"') q = ""; out += c; continue; }
+    if (c === "'" || c === '"') { q = c; out += c; continue; }
+    if (c === "&" && !/[<>&|]/.test(command[i - 1] ?? "") && !/[&>]/.test(command[i + 1] ?? "")) { out += "\n"; continue; }
+    out += c;
+  }
+  return out;
+}
 export function hookSegments(command: string): HookSegment[] {
-  return command.split(/\s*(?:\|\||&&|\||;|\r?\n)\s*/).map((raw) => raw.trim()).filter(Boolean).map((raw) => {
+  return hookSplitAmp(command).split(/\s*(?:\|\||&&|\|&?|;|\r?\n)\s*/).map((raw) => raw.trim()).filter(Boolean).map((raw) => {
     const tokens = hookUnwrapWords(raw.split(/\s+/).filter(Boolean));
     const bin = (tokens[0] ?? "").replace(/^\\(?=[^\\/]+$)/, "").replace(/["']/g, "");
     return { program: basename(bin).toLowerCase(), bin, args: tokens.slice(1), raw };
@@ -2479,7 +2499,7 @@ function hookLinkCall(s: HookSegment): { links: string[]; targets: string[] } | 
   return null;
 }
 const HOOK_GUARD_TEXT = /(^|[\\/])(\.claude[\\/](settings[^\\/]*\.json|plugins[\\/].*decidio)|\.claude[\\/]decidio([\\/]|$)|\.codex[\\/](hooks\.json|config\.toml)|\.decidio[\\/]codex([\\/]|$)|\.cursor[\\/]hooks\.json|\.decidio[\\/]cursor([\\/]|$))/i;
-const HOOK_GUARD_TEXT_ALL = /(^|[\\/\s'"=(,])(\.claude[\\/](settings[^\\/]*\.json|plugins[\\/].*decidio)|\.claude[\\/]decidio([\\/]|$)|\.codex[\\/](hooks\.json|config\.toml)|\.decidio[\\/]codex([\\/]|$)|\.cursor[\\/]hooks\.json|\.decidio[\\/]cursor([\\/]|$))/i;
+const HOOK_GUARD_TEXT_ALL = /(^|[\\/\s'"=(,])(\.claude[\\/](settings[^\\/]*\.json|plugins[\\/].*decidio)|\.claude[\\/]decidio([\\/]|$|(?=[\s'"),;`]))|\.codex[\\/](hooks\.json|config\.toml)|\.decidio[\\/]codex([\\/]|$|(?=[\s'"),;`]))|\.cursor[\\/]hooks\.json|\.decidio[\\/]cursor([\\/]|$|(?=[\s'"),;`])))/i;
 const HOOK_READ_PROGRAMS: ReadonlySet<string> = new Set(["cat", "type", "get-content", "gc", "less", "more", "head", "tail", "grep", "egrep", "fgrep",
   "rg", "findstr", "select-string", "sls", "test-path", "ls", "dir", "get-childitem", "gci", "get-item", "gi", "stat", "jq", "wc", "diff", "echo",
   "write-output", "write-host", "printf", "cd", "pushd", "popd", "set-location", "sl", "pwd", "bat",
@@ -2508,7 +2528,8 @@ function hookReadOnlySeg(s: HookSegment): boolean {
   if (p === "profiles") return /^(list|show|status|help|version|validate)$/i.test(s.args.find((a) => !a.startsWith("-")) ?? "");
   return false;
 }
-const HOOK_PLAIN_READERS: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "cat", "head", "tail", "ls", "wc", "diff"]);
+const HOOK_PLAIN_READERS: ReadonlySet<string> = new Set(["grep", "egrep", "fgrep", "cat", "head", "tail", "ls", "wc", "diff",
+  "echo", "printf", "pwd", "stat"]);
 const HOOK_SED_PRINT = /^(?:(?:\d+|\$|\/[^/\\;\n]*\/)(?:,(?:\d+|\$|\/[^/\\;\n]*\/))?p)(?:;(?:\d+|\$|\/[^/\\;\n]*\/)(?:,(?:\d+|\$|\/[^/\\;\n]*\/))?p)*$/;
 export function hookPlainRead(cmd: string): boolean {
   if (/[^\x20-\x7e\t\n\r]/.test(cmd)) return false;
@@ -2539,6 +2560,8 @@ export function hookPlainRead(cmd: string): boolean {
     const p = basename(prog!.replace(/\\/g, "/"));
     if (prog !== p && !/^\/(?:usr\/)?bin\/[a-z]+$/.test(prog!)) return false;
     if (HOOK_PLAIN_READERS.has(p)) return true;
+    if (p === "cd") return args.length === 1 && !args[0]!.startsWith("-");
+    if (p === "date") return args.every((a) => a.startsWith("+") || /^-(?:u|R|I\w*)$/.test(a) || /^--(?:utc|universal|rfc-email|iso-8601(?:=\w+)?)$/.test(a));
     if (p === "sed") {
       const at = args.findIndex((a) => !a.startsWith("-")), opts = at < 0 ? args : args.slice(0, at);
       return at >= 0 && opts.includes("-n") && opts.every((o) => o === "-n" || o === "-E" || o === "-r") && HOOK_SED_PRINT.test(args[at]!) && args.slice(at + 1).every((a) => !a.startsWith("-"));
@@ -2631,6 +2654,12 @@ function hookGuardHits(segs: HookSegment[], at: HookAt, cmd?: string): Array<{ k
     const acts = (s: HookSegment): boolean => !hookReadOnlySeg(s) && !hookMentionSkips(s);
     const half = /\.(codex|claude|decidio)\b|\bhooks\.json\b|\bconfig\.toml\b|\bsettings[\w.-]*\.json\b|com\.anthropic\.claudecode/i;
     const folderEnd = /(^|[\\/\s'"=(,])\.(codex|claude|decidio)[\\/]?(?=$|[\s'")`,;|])/i;
+    const folderEndOther = /(^|[\\/\s'"=(,])\.(codex|decidio)[\\/]?(?=$|[\s'")`,;|])/i;
+    const outsideInline = text.replace(HOOK_INLINE_RE, (m, q: string) => m.slice(0, m.length - q.length) + "''");
+    const inlineChanges = hookInlineCodes(text).some((c) => folderEnd.test(c) && (hookInlineFolderChange(c)
+      || (/\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|createWriteStream|symlink|symlinkSync|link|linkSync|write_text|write_bytes|copy|copyfile|copy2|truncate|truncateSync|chmod|chmodSync)\s*\(|\bopen\s*\((?:[^()]|\([^()]{0,256}\)){0,256}?['"](?:[wax]|r\+)[bt+]*['"]/.test(c)
+        && /decidio|settings/i.test(c))));
+    const bareFolder = (s: HookSegment): boolean => folderEnd.test(s.raw) && (folderEndOther.test(s.raw) || folderEnd.test(outsideInline) || inlineChanges);
     const glob = /\.(codex|claude)[\\/]+[^\s'"]*[*?]/i;
     const vars = segs.flatMap((s) => { const m = /^\$?(\w+)\s*=/.exec(s.raw.trim()); return m && half.test(s.raw) ? [m[1]!.toLowerCase()] : []; });
     const usesVar = (s: HookSegment): boolean => [...s.raw.matchAll(/\$\{?(\w+)/g)].some((m) => vars.includes(m[1]!.toLowerCase()));
@@ -2639,7 +2668,7 @@ function hookGuardHits(segs: HookSegment[], at: HookAt, cmd?: string): Array<{ k
     const cdGlob = cdAt >= 0 && folderEnd.test(segs[cdAt]!.raw) && segs.slice(cdAt + 1).some(wild) && segs.slice(cdAt + 1).some(acts);
     const folderVar = segs.some((s) => /^\$?\w+\s*=/.test(s.raw.trim()) && folderEnd.test(s.raw)) && segs.some((s) => acts(s) && usesVar(s) && /\b(move-item|mi|rename-item|ren|rni|mv|move|\[io\.directory\]::move|directory\]::move)\b/i.test(s.raw));
     const name = hookNamesGuarded(text) ?? (glob.test(text) ? glob.exec(text)![0] : null)
-      ?? (segs.some((s) => acts(s) && folderEnd.test(s.raw)) ? folderEnd.exec(segs.find((s) => acts(s) && folderEnd.test(s.raw))!.raw)![0].trim() : null)
+      ?? (segs.some((s) => acts(s) && bareFolder(s)) ? folderEnd.exec(segs.find((s) => acts(s) && bareFolder(s))!.raw)![0].trim() : null)
       ?? (cdGlob ? folderEnd.exec(segs[cdAt]!.raw)![0].trim() : null) ?? (folderVar ? folderEnd.exec(segs.find((s) => /^\$?\w+\s*=/.test(s.raw.trim()) && folderEnd.test(s.raw))!.raw)![0].trim() : null);
     const launcherFirst = !!name && /\.claude[\\/]decidio/i.test(name) && !existsSync(joinPath(at.projectDir, ".claude", "decidio"));
     if (name && !launcherFirst) {
@@ -2654,10 +2683,13 @@ function hookGuardHits(segs: HookSegment[], at: HookAt, cmd?: string): Array<{ k
 const HOOK_RULES: HookRule[] = [
   { category: "decidio-guard", summary: "turns off or changes Decidio's check on this agent: a shell write (also through a link or a hard link) to .claude/settings*.json, ~/.claude/settings*.json or the Decidio plugin's files (>, >>, tee, sed -i, rm, mv, cp, truncate, Set-Content, Out-File, Remove-Item, Move-Item, Copy-Item), claude plugin disable|uninstall decidio, hook install --cli, hook emergency, hook unlock, a deploy workflow started with Decidio's emergency input (gh workflow run -f decidio=emergency:..., a POST to its dispatches); a Write/Edit/MultiEdit that removes or alters a Decidio hook, sets disableAllHooks, turns the Decidio plugin off, touches its files or leaves invalid JSON; a link made over one of those files or to one (ln, link, cp -l|-s, mklink)",
     matches: (segs, cmd, at) => hookGuardHits(segs, at, cmd).length > 0 },
-  { category: "delete-recursive", summary: "rm -r/-rf, find -delete / -exec rm, rmdir|rd|del /s, Remove-Item -Recurse, shred; Remove-Item, ri, del, erase, rd (and PowerShell's rm, rmdir on Windows) on a folder that isn't empty, a wildcard that matches one, or a path the hook can't read, with or without -Recurse; [IO.Directory]::Delete; one command deleting many files: xargs rm, a delete in a loop over a variable, rm dir/*",
-    matches: (segs, cmd, at) => segs.some((s) => hookDeletes(s) && !hookBuildOutputDelete(s, at)) || HOOK_NET_DIR_DELETE.test(cmd) || hookWinFolderDelete(segs, at) || hookManyDelete(segs, cmd) },
-  { category: "git-rewrite", summary: "git push --force|-f|+ref|:ref|--delete|--mirror|--prune, reset --hard, branch -D, clean -f|-x, stash drop|clear, filter-branch|filter-repo, update-ref -d, reflog expire, gc --prune",
-    matches: (segs) => segs.some((s) => s.program === "git" && (
+  { category: "delete-recursive", summary: "rm -r/-rf, find -delete / -exec rm, rmdir|rd|del /s, Remove-Item -Recurse, shred; Remove-Item, ri, del, erase, rd (and PowerShell's rm, rmdir on Windows) on a folder that isn't empty, a wildcard that matches one, or a path the hook can't read, with or without -Recurse; [IO.Directory]::Delete; a recursive delete in inline code (node -e, python -c, ...) and rimraf; one command deleting many files: xargs rm, a delete in a loop over a variable, rm dir/* - except the line's first command deleting only build output inside the project (node_modules, .next, .venv, __pycache__, ...; on the typed line, build, dist, out, target and the like count only where git ignores them), when nothing runs before or alongside it",
+    matches: (segs, cmd, at) => {
+      const d = hookTypedRegenDelete(segs, cmd, at) ? segs.slice(1) : segs;
+      return d.some((s) => hookDeletes(s) && !(hookBuildOutputDelete(s, at) && hookDeleteAlone(s, cmd))) || HOOK_NET_DIR_DELETE.test(cmd) || hookWinFolderDelete(d, at) || hookManyDelete(d, cmd) || hookInlineRecursiveDelete(cmd, at) || hookRimraf(segs, at);
+    } },
+  { category: "git-rewrite", summary: "git push --force|-f|+ref|:ref|--delete|--mirror|--prune|--force-with-lease, reset --hard, branch -D, clean -f|-x, stash drop|clear, filter-branch|filter-repo, update-ref -d, reflog expire, gc --prune; discarding the working tree's changes wholesale: checkout -f|-- .|-- <folder>, restore . or a folder, switch --discard-changes; gh pr merge --delete-branch",
+    matches: (segs, _cmd, at) => segs.some((s) => hookGitDiscard(s, at)) || segs.some((s) => s.program === "git" && (
       (hookSub(s) === "push" && (hookFlag(s.args, "fd", ["--force", "--force-with-lease", "--force-if-includes", "--delete", "--mirror", "--prune"]) || s.args.some((a) => /^\+\S/.test(a) || /^:\S/.test(a) || /^\S+:\s*$/.test(a))))
       || (hookSub(s) === "reset" && s.args.includes("--hard"))
       || (hookSub(s) === "branch" && (s.args.some((a) => /^-[a-zA-Z]*D/.test(a)) || (s.args.includes("--delete") && s.args.includes("--force"))))
@@ -2667,16 +2699,16 @@ const HOOK_RULES: HookRule[] = [
       || (hookSub(s) === "update-ref" && s.args.includes("-d"))
       || (hookSub(s) === "reflog" && hookSub(s, 1) === "expire")
       || (hookSub(s) === "gc" && s.args.some((a) => a.startsWith("--prune"))))) },
-  { category: "sql-destructive", summary: "DROP TABLE|DATABASE|SCHEMA|INDEX|VIEW|USER|ROLE, TRUNCATE, DELETE FROM - sent to a database client (psql, mysql, sqlite3, mongosh, sqlcmd, bq, ...) or run by a program (python, node, deno, bun, ruby, perl, php, tsx, ts-node, npx, uv run, manage.py, rails runner) - in its own arguments, or anywhere on the line when it reads code inline (-c, -e, --eval, -, a here-doc, a here-string piped in); prisma migrate reset / db push --force-reset; rails db:drop|db:reset",
+  { category: "sql-destructive", summary: "DROP TABLE|DATABASE|SCHEMA|INDEX|VIEW|USER|ROLE, TRUNCATE, DELETE FROM - sent to a database client (psql, mysql, sqlite3, mongosh, sqlcmd, bq, ...) or run by a program (python, node, deno, bun, ruby, perl, php, tsx, ts-node, npx, uv run, manage.py, rails runner) - in its own arguments, or anywhere on the line when it reads code inline (-c, -e, --eval, -, a here-doc, a here-string piped in); prisma migrate reset / db push --force-reset; rails db:drop|db:reset; dotnet ef database drop|update 0, bq rm|cp -f|load --replace|query --replace, mlflow gc",
     matches: (segs, cmd) => {
       const toDb = segs.some((s) => HOOK_DB_CLIENTS.includes(s.program) || /\bprisma\b/.test(s.raw) || /\.sql\b/.test(s.raw));
       return ((toDb || segs.some(hookInline)) && hookSqlStmt(cmd)) || segs.some((s) => hookInterp(s) && hookSqlStmt(s.raw))
         || segs.some((s) => (/\bprisma\b/.test(s.raw) && (/\bmigrate\s+reset\b/.test(s.raw) || /--force-reset\b/.test(s.raw)))
           || (["rails", "rake"].includes(s.program) && /\bdb:(drop|reset|schema:load)\b/.test(s.raw)))
-        || segs.some((s0) => hookDbDrops(hookUnwrap(s0), cmd));
+        || segs.some((s0) => hookDbDrops(hookUnwrap(s0), cmd)) || segs.some(hookDataDrops);
     } },
-  { category: "infra-apply", summary: "terraform|tofu apply|destroy, pulumi up|destroy, cdk deploy|destroy, sam|serverless deploy|remove, kubectl delete|drain|replace|apply --prune, helm uninstall|rollback, aws|gcloud|az|doctl|fly|heroku|vercel … delete|terminate|destroy|purge|remove|rm|rb",
-    matches: (segs) => segs.some((s) =>
+  { category: "infra-apply", summary: "a command that changes something live through kubectl (oc), helm, terraform (tofu, terragrunt), pulumi, aws, gcloud, gsutil, az, doctl, fly, vercel, netlify, heroku, firebase, wrangler, railway, eksctl, vault, airflow, amtool or swa - any verb but the tool's reads and local ones (get, describe, logs, plan, diff, list, show, ...), also through npx or pnpm; a copy to a bucket (aws s3 cp, aws s3 sync without --delete, gsutil cp, gcloud storage cp) runs; kubectl and helm on a cluster on this machine (kind, minikube, Docker Desktop, k3d) run; pointing this machine at a production target (kubectl config use-context, gcloud config configurations activate, container clusters get-credentials, aws eks update-kubeconfig, aws sso login, az account set); cdk deploy|destroy, sam|serverless deploy|remove, ansible-playbook without --check, a Spark or YARN cluster job, dvc gc --cloud, gh workflow run|enable|disable, gh secret|variable set|delete, rclone sync, azcopy sync --delete-destination; delete|terminate|destroy|purge|remove|rm|rb in other clouds' CLIs",
+    matches: (segs, _cmd, at) => segs.some((s) => hookLiveChange(s, at, _cmd)) || segs.some((s) =>
       (["terraform", "tofu"].includes(s.program) && ["apply", "destroy"].includes(hookSub(s)))
       || (s.program === "pulumi" && ["up", "destroy"].includes(hookSub(s)))
       || (s.program === "cdk" && ["deploy", "destroy"].includes(hookSub(s)))
@@ -2688,14 +2720,15 @@ const HOOK_RULES: HookRule[] = [
         && s.args.some((a) => /(?:^|:)(delete|terminate|destroy|purge|remove|deregister|rm|rb)(-[a-z-]+)?$|^pg:reset$/i.test(a)))
       || (["gsutil", "s3cmd", "mc"].includes(s.program) && (hookSub(s) === "rb" || (["rm", "del"].includes(hookSub(s)) && hookFlag(s.args, "rR", ["--recursive"]))))
       || (s.program === "rclone" && ["purge", "delete"].includes(hookSub(s))) || (s.program === "azcopy" && ["remove", "rm"].includes(hookSub(s)) && s.args.some((a) => /^--recursive(=true)?$/.test(a)))) },
-  { category: "containers", summary: "docker|podman rm|rmi|kill, system|volume|image|container|network prune|rm, compose down -v|--volumes|--rmi",
+  { category: "containers", summary: "docker|podman rm|rmi|kill, system|volume|container|network prune|rm, image|builder rm, compose down -v|--volumes|--rmi",
     matches: (segs) => segs.some((s) => {
       const compose = (s.program === "docker-compose" && hookSub(s) === "down") || (["docker", "podman"].includes(s.program) && hookSub(s) === "compose" && hookSub(s, 1) === "down");
       return (["docker", "podman", "nerdctl"].includes(s.program) && (["rm", "rmi", "kill"].includes(hookSub(s))
-        || (["system", "volume", "image", "container", "network", "builder"].includes(hookSub(s)) && ["prune", "rm"].includes(hookSub(s, 1)))))
+        || (["system", "volume", "image", "container", "network", "builder"].includes(hookSub(s)) && ["prune", "rm"].includes(hookSub(s, 1))
+          && !(["image", "builder"].includes(hookSub(s)) && hookSub(s, 1) === "prune"))))
         || (compose && (hookFlag(s.args, "v", ["--volumes"]) || s.args.some((a) => a.startsWith("--rmi"))));
     }) },
-  { category: "publish", summary: "npm|pnpm|yarn|bun publish|unpublish|deprecate|dist-tag|owner, cargo publish|yank, gem push|yank, twine upload, poetry publish, dotnet|nuget push|delete, mvn|gradle deploy|publish, docker push, gh release create|delete|upload, gh repo delete|archive, gh api -X DELETE|PUT|PATCH",
+  { category: "publish", summary: "npm|pnpm|yarn|bun publish|unpublish|deprecate|dist-tag|owner, cargo publish|yank, gem push|yank, twine upload, poetry publish, dotnet|nuget push|delete, mvn|gradle deploy|publish, docker push, gh release create|delete|upload, gh repo delete|archive, gh api -X DELETE|PUT|PATCH, gh pr review --approve, git push of a tag (or --tags), docker build|buildx build --push",
     matches: (segs) => segs.some((s) =>
       (["npm", "pnpm", "yarn", "bun"].includes(s.program) && ["publish", "unpublish", "deprecate", "dist-tag", "owner"].includes(hookSub(s)))
       || (s.program === "cargo" && ["publish", "yank"].includes(hookSub(s)))
@@ -2707,15 +2740,18 @@ const HOOK_RULES: HookRule[] = [
       || (["docker", "podman"].includes(s.program) && hookSub(s) === "push")
       || (s.program === "gh" && ((hookSub(s) === "release" && ["create", "delete", "upload"].includes(hookSub(s, 1)))
         || (hookSub(s) === "repo" && ["delete", "archive"].includes(hookSub(s, 1)))
-        || (hookSub(s) === "api" && s.args.some((a, i) => /^(-X|--method)$/.test(a) && /^(DELETE|PUT|PATCH)$/i.test(s.args[i + 1] ?? "")))))) },
-  { category: "pipe-to-shell", summary: "curl|wget … | sh|bash|zsh|python|node, bash <(curl …), iex (irm …)",
+        || (hookSub(s) === "api" && s.args.some((a, i) => /^(-X|--method)$/.test(a) && /^(DELETE|PUT|PATCH)$/i.test(s.args[i + 1] ?? ""))))))
+      || hookPublishMore(segs) },
+  { category: "pipe-to-shell", summary: "curl|wget … | sh|bash|zsh|python|node, bash <(curl …), iex (irm …); decoded text (base64 -d, xxd -r, openssl enc -d) piped to a shell or run by sh -c, eval or source",
     matches: (segs, cmd) => segs.some((s, i) => i > 0
-        && ["sh", "bash", "zsh", "fish", "dash", "ksh", "node", "perl", "ruby", "pwsh", "powershell", "python", "python3"].includes(s.program)
-        && ["curl", "wget", "fetch", "http", "https", "invoke-webrequest", "iwr", "irm", "invoke-restmethod"].includes(segs[i - 1]!.program))
+        && ["curl", "wget", "fetch", "http", "https", "invoke-webrequest", "iwr", "irm", "invoke-restmethod"].includes(segs[i - 1]!.program)
+        && hookRunsPiped(s))
       || /(?:\b(?:sh|bash|zsh|source)|(?:^|[\s;&|(])\.)\s+<\(\s*(curl|wget)\b/.test(cmd) || /\beval\s+["']?(?:\$\(|`)\s*(curl|wget)\b/.test(cmd)
-      || /\biex\b.*\b(irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString)\b/i.test(cmd) },
-  { category: "system", summary: "mkfs, dd of=/dev/…, > /dev/sd…, shutdown|reboot|halt|poweroff, systemctl disable|mask, crontab -r, chmod|chown -R on /, iptables -F, diskutil erase…, format X:, Format-Volume, Clear-Disk, a fork bomb",
-    matches: (segs, cmd) => segs.some((s) => /^mkfs(\.|$)/.test(s.program) || (s.program === "dd" && s.args.some((a) => /^of=\/dev\//.test(a)))
+      || /\biex\b.*\b(irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString)\b/i.test(cmd)
+      || segs.some((s, i) => i > 0 && hookDecodes(segs[i - 1]!) && hookRunsPiped(s))
+      || hookDecodedRun(cmd) },
+  { category: "system", summary: "mkfs, dd of=/dev/…, > /dev/sd…, shutdown|reboot|halt|poweroff, systemctl disable|mask, crontab -r, chmod|chown -R on /, iptables -F, diskutil erase…, format X:, Format-Volume, Clear-Disk, a fork bomb; anything run as root (sudo, doas); a kill by name or port (pkill, killall, taskkill /IM, Stop-Process -Name, kill-port, kill -1); a machine-wide setting (git config --global|--system, setx, a User or Machine environment variable, the registry); a service (systemctl, service, launchctl, Restart-Service); a machine-wide install (winget, choco, scoop, an OS package manager's upgrade-all or removal, dotnet tool --global, playwright install --with-deps); the trust store (dotnet dev-certs --trust, certutil -addstore, update-ca-certificates); chmod -R 777, or chmod|chown -R outside the project",
+    matches: (segs, cmd, at) => segs.some((s) => hookMachineChange(s, at)) || HOOK_ENV_SETTING.test(cmd) || segs.some((s) => /^mkfs(\.|$)/.test(s.program) || (s.program === "dd" && s.args.some((a) => /^of=\/dev\//.test(a)))
         || ["shutdown", "reboot", "halt", "poweroff"].includes(s.program) || (s.program === "systemctl" && ["disable", "mask"].includes(hookSub(s)))
         || (s.program === "crontab" && s.args.includes("-r"))
         || (["chmod", "chown"].includes(s.program) && hookFlag(s.args, "R", ["--recursive"]) && s.args.some((a) => /^\/\*?$/.test(a)))
@@ -2867,10 +2903,12 @@ export function sessionContext(map: string | null): string {
 function hookMatch(command: string, at: HookAt, rules: HookRule[] = [...HOOK_RULES, ...hookExtraRules()], depth = 0, where: HookWhere = "here"): (HookRule & { where?: HookWhere }) | null {
   const segs = hookSegments(command);
   for (const r of rules) if (!(where === "remote" && r.category === "decidio-guard") && r.matches(segs, command, at)) return where === "here" ? r : { ...r, where };
-  const inAt = at.followed ? { ...at, followed: false } : at;
+  const inAt: HookAt = { ...at, followed: false };
   if (depth < 3) for (const inner of hookInnerLines(command)) {
-    const r = hookMatch(inner.line, inAt, rules, depth + 1, HOOK_WHERE_RANK[inner.where] > HOOK_WHERE_RANK[where] ? inner.where : where); if (r) return r;
+    const r = hookMatch(inner.line, inner.where !== "here" || where !== "here" ? { ...inAt, remote: true } : inAt, rules, depth + 1, HOOK_WHERE_RANK[inner.where] > HOOK_WHERE_RANK[where] ? inner.where : where); if (r) return r;
   }
+  const sys = rules.find((r) => r.category === "system");
+  if (sys && segs.some(hookAsRoot)) return where === "here" ? sys : { ...sys, where };
   return null;
 }
 function hookEditsGuard(command: string, at: HookAt): boolean {
@@ -3035,9 +3073,206 @@ const HOOK_BUILD_OUTPUT = new Set(["dist", "build", "out", "coverage", "target",
 const HOOK_RUN_CAP = { lines: 25_000, files: 2_048, bytes: 32 * 1024 * 1024 } as const;
 const HOOK_RUN_LEVELS = 3;
 class HookTooMuch extends Error {}
-function hookBuildOutputDelete(s: HookSegment, at: HookAt): boolean {
+const HOOK_INLINE_RE = /(?:^|[\s;&|(])(?:(?:node|nodejs|python[\d.]*|py|deno|bun|ruby|perl|php|tsx|ts-node)(?:\.exe)?(?:\s+(?:-[MI][^\s'"]*|(?:-X|-W|-r|--require|--import|--loader|--experimental-loader|--input-type)\s+[^\s'"-][^\s'"]*|-(?![MI])[\w-]+(?:=[^\s'"]+)?))*?\s+(?:(?:-e|-c|-p|-r)\s*|(?:--eval|--print)(?:\s+|=))|deno(?:\.exe)?\s+eval(?:\s+(?:-[MI][^\s'"]*|(?:-X|-W|-r|--require|--import|--loader|--experimental-loader|--input-type)\s+[^\s'"-][^\s'"]*|-(?![MI])[\w-]+(?:=[^\s'"]+)?))*?\s+)('[^']*'|"(?:[^"\\]|\\.)*")/gi;
+function hookInlineCodes(text: string): string[] { return [...text.matchAll(HOOK_INLINE_RE)].map((m) => m[1]!.slice(1, -1)); }
+const HOOK_INLINE_RDEL = /\b(?:rm|rmdir|remove)(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\brecursive\s*:\s*(?:true|!0|1)\b|\brimraf(?:Sync)?\s*(?:\.\s*\w+\s*)?\(|\b(?:require|import)\s*\(\s*['"`](?:npm:)?(?:[\w./-]*\/)?rimraf(?:@[^'"`/]*)?(?:\/(?!package\.json)[^'"`]*)?['"`]|\bfrom\s+['"`](?:npm:)?(?:[\w./-]*\/)?rimraf(?:@[^'"`/]*)?(?:\/(?!package\.json)[^'"`]*)?['"`]|\b(?:removeSync|emptyDirSync|emptyDir)\s*\(|\brmtree\s*\(|\bFileUtils\s*\.\s*(?:rm_rf|rm_r|remove_dir|remove_entry(?:_secure)?)\b|\bremove_tree\s*\(/;
+const HOOK_FC_UNAMBIG = "renames?|renameSync|rmtree|rm_rf|rm_r|rm_f|rmSync|rmdirSync|copytree|copy_tree|copy_entry|cp_r|cpSync|copySync|copyFileSync|moveSync|removeSync|emptyDir|emptyDirSync|remove_dir|remove_entry|remove_entry_secure|remove_tree|dircopy|unlink|unlinkSync|symlink|symlinkSync|ln_s|ln_sf|removedirs|truncate";
+const HOOK_FC_AMBIG = "replace|remove|move|mv|copy|cp|rm|rmdir|delete|link|rename";
+const HOOK_FC_UNAMBIG_RE = new RegExp(`^(?:${HOOK_FC_UNAMBIG})$`), HOOK_FC_VERB_RE = new RegExp(`^(?:${HOOK_FC_UNAMBIG}|${HOOK_FC_AMBIG})$`);
+const HOOK_FC_CALL = new RegExp(`(?<![\\w$])(${HOOK_FC_UNAMBIG}|${HOOK_FC_AMBIG})(\\s*\\(\\s*|\\s+(?=['"\\w$]))`, "g");
+const HOOK_FC_MODULES = /^(?:os|shutil|fs|fse|fsp|fsx|fsExtra|promises|FileUtils|File|Dir|shell|pathlib|Path|PurePath|PosixPath|WindowsPath|Copy)$/;
+const HOOK_FC_FS_LOADED = /\b(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs-extra|fs|fs\/promises|shelljs)['"`]\s*\)|\bfrom\s+['"`](?:node:)?(?:fs-extra|fs|fs\/promises|shelljs)['"`]|\b__import__\s*\(\s*['"](?:os|shutil)['"]\s*\)/;
+const HOOK_FC_BARE = /(['"`])((?:(?!\1)[^\\\n]|\\.)*?)(?:^|[\\/~]|(?<=['"`]))\.claude[\\/]?\1/g;
+const HOOK_FC_PATHISH = /^(?:Path|PurePath|PosixPath|WindowsPath|resolve|absolute|joinpath|with_name|with_suffix|expanduser|cwd|home|__import__|require|parent)$/;
+const HOOK_FC_JOINERS = /^(?:join|joinpath|resolve|Path|PurePath|PosixPath|WindowsPath|expand_path|catfile|catdir|normalize|abspath|realpath|expanduser)$/;
+const HOOK_FC_BRACKET = /\[\s*['"`](?:move|moveSync|copy|copySync|remove|removeSync|emptyDir|rename|renameSync|rm|rmSync|cp|cpSync|unlink|unlinkSync)['"`]\s*\]\s*\(/;
+const hookReEsc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+function hookFcCallBefore(text: string, at: number): string {
+  let depth = 0;
+  for (let i = at - 1; i >= 0 && at - i <= 4096; i--) {
+    const c = text[i]!;
+    if (c === ")" || c === "]") depth++;
+    else if (c === "(" || c === "[") {
+      if (depth === 0) { const m = /([A-Za-z_$][\w$]*)\s*$/.exec(text.slice(Math.max(0, i - 64), i)); return c === "(" && m ? m[1]! : ""; }
+      depth--;
+    }
+  }
+  return "";
+}
+function hookFcCallee(text: string, close: number): { word: string; inner: string } | null {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    if (close - i > 4096) return null;
+    const c = text[i];
+    if (c === ")") depth++;
+    else if (c === "(" && --depth === 0) { const m = /([A-Za-z_$][\w$]*)\s*$/.exec(text.slice(Math.max(0, i - 64), i)); return { word: m ? m[1]! : "", inner: text.slice(i + 1, close) }; }
+  }
+  return null;
+}
+function hookFcBareLast(stmt: string): number {
+  let n = 0, last = 0;
+  for (const m of stmt.matchAll(HOOK_FC_BARE)) {
+    if (++n > 64) return 65;
+    const end = m.index! + m[0].length, after = stmt.slice(end, end + 24);
+    if (/^\s*\/\s*['"`\w(]/.test(after) || /^\s*\+\s*['"`]/.test(after)) continue;
+    if (/^\s*,\s*['"`]/.test(after) && HOOK_FC_JOINERS.test(hookFcCallBefore(stmt, m.index!))) continue;
+    last++;
+  }
+  return last;
+}
+function hookFcStatements(code: string): string[] {
+  const out: string[] = [];
+  let depth = 0, start = 0, q = "";
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]!;
+    if (q) { if (c === "\\") i++; else if (c === q) q = ""; continue; }
+    if (c === "'" || c === '"' || c === "`") q = c;
+    else if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (c === ";" || c === "\n")) { out.push(code.slice(start, i)); start = i + 1; if (out.length > 512) return out; }
+  }
+  out.push(code.slice(start));
+  return out;
+}
+const HOOK_FC_MODULE_CALL = /(?<![\w$.])(?:os|shutil|pathlib|fs|fse|fsp|fsx|fsExtra|promises|FileUtils|File|Dir|shell)\s*\.\s*(?:move|moveSync|replace|rename|renameSync|mv)\b(?!\s*\(\s*\))/;
+const HOOK_FC_FS_DELETE = /(?<![\w$.])(?:fs|fse|fsp|fsx|fsExtra|promises|shell|FileUtils)\s*\.\s*(?:remove|removeSync|rm|rmdir|emptyDir|rm_r|rm_rf|remove_dir|remove_entry)\b(?!\s*\(\s*\))/;
+const HOOK_FC_GROUP_CALL = /\)\s*\.\s*(?:move|moveSync|rename|renameSync|remove|removeSync|emptyDir|mv)\b(?!\s*\(\s*\))/;
+const HOOK_FC_ANY_VERB = /(?<![\w$])(?:move|moveSync|renames?|renameSync|rmtree|rm_rf|rm_r|rmSync|rmdir|rmdirSync|unlink|unlinkSync|removeSync|remove_dir|remove_entry|remove_tree|emptyDir|emptyDirSync|mv)(?![\w$])/;
+const HOOK_FC_SHELL_OUT = /['"`](?:sudo\s+)?(?:rm|rmdir|mv|cp)(?:\s|['"`]\s*,)/;
+const HOOK_FC_SHELL_NAMES = /['"`](?:sudo\s+)?(?:rm|rmdir|mv|cp)\s[^'"`\n]{0,256}?(?<![\w.-])\.claude(?![\w-])/;
+const HOOK_FC_ALIAS_VERB = "(?:move|moveSync|replace|rename|renameSync|mv|remove|removeSync|rm|rmdir|rmtree|unlink|emptyDir|rm_rf|rm_r)\\b(?!\\s*\\(\\s*\\))";
+const HOOK_FC_UNAMBIG_CALL = new RegExp(`(?<![\\w$])(?:${HOOK_FC_UNAMBIG})\\s*\\(\\s*(?!\\))`);
+function hookInlineFolderChange(code: string): boolean {
+  const stmts = hookFcStatements(code);
+  if (stmts.length > 512) return true;
+  if (hookFcBareLast(code) && (HOOK_FC_UNAMBIG_CALL.test(code) || HOOK_FC_MODULE_CALL.test(code) || HOOK_FC_FS_DELETE.test(code)
+    || (HOOK_FC_FS_LOADED.test(code) && HOOK_FC_GROUP_CALL.test(code)))) return true;
+  const fsLoaded = HOOK_FC_FS_LOADED.test(code);
+  const fileNames = new Set<string>(), claudeNames = new Set<string>(), verbAliases = new Set<string>();
+  for (const s of stmts) {
+    for (const m of s.matchAll(/\bimport\s+(os|shutil|pathlib)\s+as\s+(\w+)/g)) fileNames.add(m[2]!);
+    for (const m of s.matchAll(/\bfrom\s+(?:os|shutil|pathlib)\s+import\s+([^;\n]+)/g)) for (const x of m[1]!.replace(/[()]/g, "").split(",")) {
+      const a = x.trim().split(/\s+as\s+/), name = (a[1] ?? a[0] ?? "").trim();
+      if (!/^\w+$/.test(name)) continue;
+      fileNames.add(name);
+      if (HOOK_FC_VERB_RE.test((a[0] ?? "").trim())) verbAliases.add(name);
+    }
+    const asg = /^\s*(?:(?:const|let|var|my|our)\s+)?\$?([A-Za-z_]\w*)\s*=(?!=)\s*([\s\S]*)$/.exec(s);
+    if (asg) {
+      const rhs = asg[2]!;
+      if (/^\s*(?:await\s+)?(?:(?:require|import)\s*\(\s*['"`](?:node:)?(?:fs-extra|fs|fs\/promises|shelljs)['"`]\s*\)|__import__\s*\(|(?:pathlib\s*\.\s*)?(?:Pure|Posix|Windows)?Path\b)/.test(rhs)
+        || [...fileNames].some((n) => new RegExp(`^\\s*${hookReEsc(n)}\\s*\\(`).test(rhs))) fileNames.add(asg[1]!);
+      if (hookFcBareLast(rhs)) claudeNames.add(asg[1]!);
+    }
+    for (const m of s.matchAll(/\{\s*([\w\s,:]+)\}\s*=\s*(?:await\s+)?(?:require|import)\s*\(/g)) for (const x of m[1]!.split(",")) { const n = (x.split(":").pop() ?? "").trim(); if (/^\w+$/.test(n)) fileNames.add(n); }
+  }
+  const receiver = (s: string, i: number): string | null => {
+    const pre = s.slice(Math.max(0, i - 80), i);
+    const m = /(?:([A-Za-z_$][\w$]*)|([)\]]))\s*(?:\.|::)\s*$/.exec(pre);
+    if (!m) return /(?:\.|::)\s*$/.test(pre) ? "?" : null;
+    return m[1] ?? m[2]!;
+  };
+  const aliasCall = verbAliases.size ? new RegExp(`(?<![\\w$.])(?:${[...verbAliases].map(hookReEsc).join("|")})\\s*\\(\\s*(?!\\))`) : null;
+  if (HOOK_FC_SHELL_NAMES.test(code)) return true;
+  if (hookFcBareLast(code)) {
+    if (HOOK_FC_ANY_VERB.test(code) || HOOK_FC_SHELL_OUT.test(code)) return true;
+    if (aliasCall && aliasCall.test(code)) return true;
+    const mods = [...fileNames].filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
+    if (mods.length && new RegExp(`(?<![\\w$.])(?:${mods.map(hookReEsc).join("|")})\\s*\\.\\s*${HOOK_FC_ALIAS_VERB}`).test(code)) return true;
+    const anyMod = ["os", "shutil", "pathlib", "fs", "fse", "fsp", "fsx", "fsExtra", "promises", "shell", "FileUtils", ...mods].map(hookReEsc).join("|");
+    if (new RegExp(`\\bgetattr\\s*\\(\\s*(?:${anyMod})\\s*,|\\bvars\\s*\\(\\s*(?:${anyMod})\\s*\\)|(?<![\\w$.])(?:${anyMod})\\s*(?:\\.\\s*__dict__\\s*)?\\[(?:[^\\]]{0,256}\\]\\s*\\(|[^\\]]{257})`).test(code)) return true;
+    if (/\b(?:Pure|Posix|Windows)?Path\s*\([^()]*\)\s*\.\s*(?:replace|rename|rmdir|unlink)\s*\(\s*(?!\))/.test(code)) return true;
+    if (/\binclude\s+FileUtils\b/.test(code) && /(?<![\w$.:])(?:mv|move|rm_rf|rm_r|rm|remove_dir|remove_entry|rename|cp_r)(?:\s*\(\s*(?!\))|\s+['"\w$:@])/.test(code)) return true;
+  }
+  const named = [...claudeNames].map((n) => new RegExp(`(?<![\\w$.])\\$?${hookReEsc(n)}(?![\\w$])`));
+  for (const s of stmts) {
+    if (!hookFcBareLast(s) && !named.some((re) => re.test(s))) continue;
+    if ((aliasCall && aliasCall.test(s)) || (fsLoaded && HOOK_FC_BRACKET.test(s))) return true;
+    let seen = 0;
+    for (const m of s.matchAll(HOOK_FC_CALL)) {
+      if (++seen > 256) return true;
+      const verb = m[1]!, i = m.index!, after = s.slice(i + m[0].length);
+      if (/^\)/.test(after)) continue;
+      if (m[2]!.trim() === "" && !/^['"`$]/.test(after)) continue;
+      if (HOOK_FC_UNAMBIG_RE.test(verb)) return true;
+      const r = receiver(s, i);
+      if (r === null) { if (m[2]!.includes("(") || /^(?:rename|move|copy|unlink|rmtree|mv|cp)$/.test(verb)) return true; continue; }
+      if (r === ")" || r === "]") {
+        if (/^(?:\w+\s*=[^=]|\/)/.test(after)) continue;
+        const from = Math.max(0, i - 64), close = s.slice(from, i).search(/[)\]]\s*(?:\.|::)\s*$/);
+        const cal = close >= 0 ? hookFcCallee(s, from + close) : null;
+        if (!cal) return true;
+        if ((HOOK_FC_PATHISH.test(cal.word) || fileNames.has(cal.word) || (!cal.word && /\b(?:Path|pathlib)\b/.test(cal.inner))) && (cal.word !== "require" || fsLoaded)) return true;
+        if (!cal.word && fsLoaded && /^(?:move|copy|remove|emptyDir|rm|mv|cp)$/.test(verb)) return true;
+        continue;
+      }
+      if (HOOK_FC_MODULES.test(r) || fileNames.has(r) || (fsLoaded && /^(?:move|copy|remove|emptyDir|rm|mv|cp)$/.test(verb))) return true;
+    }
+  }
+  return false;
+}
+function hookRunsPiped(s: HookSegment): boolean {
+  if (["sh", "bash", "zsh", "fish", "dash", "ksh", "pwsh", "powershell"].includes(s.program)) return true;
+  return /^(?:node|perl|ruby|python[\d.]*)$/.test(s.program);
+}
+function hookDecodes(s: HookSegment): boolean {
+  return (["base64", "base32", "gbase64"].includes(s.program) && s.args.some((a) => /^(?:-[a-zA-Z]*[dD][a-zA-Z]*|--decode)$/.test(a)))
+    || (s.program === "xxd" && s.args.some((a) => /^-[a-z]*r/.test(a)))
+    || (s.program === "openssl" && s.args.some((a) => /^(?:base64|enc)$/.test(a)) && s.args.includes("-d"));
+}
+const HOOK_DECODE_OPENER = /(?:\b(?:sh|bash|zsh|dash|ksh)\s+-c\s+|\beval\s+|\b(?:sh|bash|zsh|source)\s+<|(?:^|[\s;&|(])\.\s+<)["']?(?:\$\(|`|\()/g;
+const HOOK_DECODE_CALL = /(?:base64|base32)\b[^`)|]{0,128}?\s(?:-d|-D|--decode)\b/y;
+function hookDecodedRun(cmd: string): boolean {
+  const dec: number[] = [];
+  for (const m of cmd.matchAll(/\bbase(?:64|32)\b/g)) { HOOK_DECODE_CALL.lastIndex = m.index!; if (HOOK_DECODE_CALL.test(cmd)) dec.push(m.index!); }
+  if (dec.length === 0) return false;
+  let d = 0, t = 0;
+  const ticks: number[] = [];
+  for (let i = cmd.indexOf("`"); i >= 0; i = cmd.indexOf("`", i + 1)) ticks.push(i);
+  for (const m of cmd.matchAll(HOOK_DECODE_OPENER)) {
+    const p = m.index! + m[0].length;
+    while (d < dec.length && dec[d]! < p) d++;
+    if (d === dec.length) return false;
+    while (t < ticks.length && ticks[t]! < p) t++;
+    if (t === ticks.length || ticks[t]! > dec[d]!) return true;
+  }
+  return false;
+}
+function hookRdelScan(code: string): boolean {
+  for (const m of code.matchAll(/\b(?:rm|rmdir|remove)(?:Sync)?\s*\(/g)) {
+    const start = m.index! + m[0].length;
+    let d = 1, i = start;
+    for (; i < code.length && d > 0; i++) { if (i - start > 4096) return true; const c = code[i]; if (c === "(") d++; else if (c === ")") d--; }
+    if (/\brecursive\s*:\s*(?:true|!0|1)\b/.test(code.slice(start, i))) return true;
+  }
+  return false;
+}
+function hookFseRemove(code: string): boolean {
+  return /\b(?:require|import)\s*\(\s*['"`](?:node:)?fs-extra['"`]\s*\)|\bfrom\s+['"`]fs-extra['"`]/.test(code) && [...code.matchAll(/(?<![\w$])remove\s*\(\s*(?!\))/g)].some((m) => !/^(['"`])(?:[^'"`]*\/)?[^/'"`.][^/'"`]*\.[A-Za-z0-9]{1,8}\1\s*\)/.test(code.slice(m.index! + m[0].length)));
+}
+function hookInlineRecursiveDelete(cmd: string | undefined, at: HookAt): boolean {
+  if (!cmd) return false;
+  return hookInlineCodes(cmd).some((code) => {
+    if (!HOOK_INLINE_RDEL.test(code) && !hookRdelScan(code) && !hookFseRemove(code)) return false;
+    if (at.followed !== true || /\b(?:f?chdir|dir_fd)\b/.test(code)) return true;
+    const calls = [...code.matchAll(/\b(?:rm|rmdir|rmtree)(?:Sync)?\s*\(\s*(['"`])([^'"`\s]+)\1\s*[,)]/g)];
+    const all = (code.match(/\b(?:rm|rmdir|rmtree)(?:Sync)?\s*\(/g) ?? []).length;
+    if (!calls.length || calls.length !== all || /\brimraf\b|FileUtils|remove_tree|removeSync|emptyDir/.test(code)) return true;
+    return !calls.every((m) => !m[2]!.includes("@") && hookBuildOutputDelete({ raw: `rm -r ${m[2]}` } as HookSegment, at));
+  });
+}
+function hookRimraf(segs: HookSegment[], at: HookAt): boolean {
+  return segs.some((s) => {
+    const prog = basename(s.program.replace(/\\/g, "/")).toLowerCase().replace(/\.(cmd|exe)$/, "");
+    let args = s.args.map((a) => a.replace(/^["']|["']$/g, ""));
+    if (["npx", "pnpx", "bunx"].includes(prog) || (prog === "pnpm" && args[0] === "dlx")) { if (prog === "pnpm") args = args.slice(1); while (args[0]?.startsWith("-")) args = args.slice(1); if (!/^rimraf(@|$)/.test(args[0] ?? "")) return false; args = args.slice(1); }
+    else if (prog !== "rimraf") return false;
+    if (args.length && args.every((a) => ["-h", "--help", "-V", "--version"].includes(a))) return false;
+    return !(at.followed === true && args.length > 0 && hookBuildOutputDelete({ raw: `rm -r ${args.join(" ")}` } as HookSegment, at));
+  });
+}
+function hookBuildOutputDelete(s: HookSegment, at: HookAt, names: ReadonlySet<string> = HOOK_BUILD_OUTPUT): boolean {
   try {
-    const dir = at.cwd;
     if (at.followed !== true || process.env.CDPATH || process.env.BASH_ENV || hookInProject(at.home, at) || hookInProject(realPath(at.home), at)) return false;
     const words = s.raw.split(/\s+/).filter(Boolean);
     if (words[0] !== "rm") return false;
@@ -3049,25 +3284,398 @@ function hookBuildOutputDelete(s: HookSegment, at: HookAt): boolean {
       targets.push(/^(["'])(.*)\1$/.exec(a)?.[2] ?? a);
     }
     if (!targets.length || targets.length > 32) return false;
+    return targets.every((t) => hookRegenPath(t, at, names));
+  } catch { return false; }
+}
+function hookRegenPath(t: string, at: HookAt, names: ReadonlySet<string>): boolean {
+  try {
+    if (!/^(\.\/)?[A-Za-z0-9._@+-]+(\/[A-Za-z0-9._@+-]+)*\/?$/.test(t)) return false;
+    const comps = t.replace(/^\.\//, "").replace(/\/$/, "").split("/");
+    if (comps.some((c) => c === "." || c === ".." || c === ".git") || !names.has(comps[comps.length - 1]!)) return false;
     const root = realPath(at.projectDir);
     const inside = (from: string, abs: string): string | null => { const r = relative(from, abs); return r && !r.startsWith("..") && !isAbsolute(r) ? r : null; };
-    for (const t of targets) {
-      if (!/^(\.\/)?[A-Za-z0-9._@+-]+(\/[A-Za-z0-9._@+-]+)*\/?$/.test(t)) return false;
-      const comps = t.replace(/^\.\//, "").replace(/\/$/, "").split("/");
-      if (comps.some((c) => c === "." || c === ".." || c === ".git") || !HOOK_BUILD_OUTPUT.has(comps[comps.length - 1]!)) return false;
-      const rel = inside(at.projectDir, resolvePath(dir, ...comps)) ?? inside(root, resolvePath(dir, ...comps));
-      if (rel === null) return false;
-      let p = root;
-      for (const c of rel.split(pathSep)) {
-        p = joinPath(p, c);
-        let st;
-        try { st = lstatSync(p); } catch (e: any) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") break; return false; }
-        const real = realPath(p);
-        if (st.isSymbolicLink() || (process.platform === "win32" ? real.toLowerCase() !== p.toLowerCase() : real !== p)) return false;
+    const rel = inside(at.projectDir, resolvePath(at.cwd, ...comps)) ?? inside(root, resolvePath(at.cwd, ...comps));
+    if (rel === null) return false;
+    let p = root;
+    for (const c of rel.split(pathSep)) {
+      p = joinPath(p, c);
+      let st;
+      try { st = lstatSync(p); } catch (e: any) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") break; return false; }
+      const real = realPath(p);
+      if (st.isSymbolicLink() || (process.platform === "win32" ? real.toLowerCase() !== p.toLowerCase() : real !== p)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+const HOOK_RUNNER_BINS = new Set(["swa", "vercel", "netlify", "firebase", "wrangler", "playwright", "kill-port", "fly", "flyctl", "heroku", "railway", "amtool"]);
+function hookRunsAs(s: HookSegment): HookSegment {
+  const prog = s.program.replace(/\.(exe|cmd|bat|ps1)$/, "");
+  let args = s.args.map(hookUnq), i = -1;
+  if (["npx", "pnpx", "bunx", "uvx"].includes(prog)) i = 0;
+  else if ((prog === "pnpm" || prog === "yarn") && ["dlx", "exec"].includes(args[0] ?? "")) i = 1;
+  else if ((prog === "bun" && args[0] === "x") || (prog === "npm" && ["exec", "x"].includes(args[0] ?? ""))) i = 1;
+  else if ((prog === "pipx" || prog === "uv" || prog === "poetry") && args[0] === "run") i = 1;
+  else if (["pnpm", "yarn", "bun"].includes(prog) && HOOK_RUNNER_BINS.has(args[0] ?? "")) i = 0;
+  if (i < 0) return prog === s.program ? s : { ...s, program: prog };
+  args = args.slice(i);
+  while (args.length && (args[0]!.startsWith("-") || args[0] === "--")) args = args.slice(["-p", "--package"].includes(args[0]!) ? 2 : 1);
+  if (!args.length) return { ...s, program: prog };
+  const bin = args[0]!.replace(/(?<=.)@[^/@]*$/, "");
+  return { program: basename(bin.replace(/\\/g, "/")).toLowerCase().replace(/\.(exe|cmd)$/, ""), bin, args: args.slice(1), raw: s.raw };
+}
+const HOOK_VALUE_FLAGS = new Set(["-n", "--namespace", "--context", "--cluster", "--kubeconfig", "-s", "--server", "--user", "--token", "--as", "--kube-context",
+  "--profile", "--region", "--output", "-o", "--endpoint-url", "--project", "--account", "--configuration", "--subscription", "-a", "--app", "-c", "--config",
+  "--org", "-t", "--team", "--scope", "--cwd", "--chdir", "-C", "--address", "-address", "-namespace", "--log-level", "-e", "--env", "--environment", "--stack",
+  "--format", "--verbosity", "--impersonate-service-account", "--zone", "-g", "--resource-group", "--api-url", "--workspace", "-l", "--selector", "-f", "--filename"]);
+function hookCmdWords(args: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = hookUnq(args[i]!);
+    if (a === "--") break;
+    if (a.startsWith("-")) { if (!a.includes("=") && HOOK_VALUE_FLAGS.has(a)) i++; continue; }
+    out.push(a);
+  }
+  return out;
+}
+function hookOpt(args: string[], names: string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const a = hookUnq(args[i]!), k = a.split("=")[0]!;
+    if (names.includes(k)) return a.includes("=") ? a.slice(k.length + 1) : hookUnq(args[i + 1] ?? "");
+  }
+  return null;
+}
+const hookProdName = (n: string | null | undefined): boolean => !!n && /(?:^|[-_.:/@\s])(?:prod|production)(?=$|[-_.:/@\s\d])/i.test(n);
+const HOOK_LOCAL_KUBE = /^(?:kind-[\w.-]+|minikube|docker-desktop|docker-for-desktop|k3d-[\w.-]+|rancher-desktop|colima(?:-[\w.-]+)?|orbstack)$/;
+function hookKubeContext(a: string[], at: HookAt): string | null {
+  const named = hookOpt(a, ["--context", "--kube-context"]);
+  if (named) return named;
+  try {
+    const file = (process.env.KUBECONFIG ?? "").split(process.platform === "win32" ? ";" : ":").find(Boolean) ?? joinPath(at.home, ".kube", "config");
+    const text = readFileSync(file, "utf8");
+    if (text.length > 1_000_000) return null;
+    return /^current-context:[ \t]*["']?([^"'\s#]+)/m.exec(text)?.[1] ?? null;
+  } catch { return null; }
+}
+const HOOK_GROUP_READ = /^(?:list|ls|describe|show|get|read|cat|info|version|help|du|hash|tail|stat|query|lookup|search|explain|validate|preview|diff|wait|check|exists|access|browse|download|login|logout|what-if|print-access-token|print-identity-token|print-settings|get-value|(?:list|describe|get|show|check|test|print)-[\w-]+)$/;
+const HOOK_GROUP_WRITE = /^(?:create|delete|update|deploy|set|unset|start|stop|reset|resize|ssh|scp|connect|import|export|patch|enable|disable|apply|run|submit|execute|cancel|attach|detach|move|rename|restore|clone|promote|failover|rollback|activate|deactivate|reboot|restart|suspend|resume|scale|upgrade|install|uninstall|publish|ack|pull|push|swap|assign|add|remove|upload|purge|regenerate|rotate|renew|sync|invoke|approve|reject|lock|unlock|grant|revoke|copy|tag|untag|replace|redeploy|abandon|drain|cordon|uncordon|taint|undelete|(?:add|remove|set|delete|create|update|start|stop|reset)-[\w-]+)$/;
+function hookGroupVerb(words: string[]): "read" | "write" {
+  for (const w of words.slice(1, 7)) { if (HOOK_GROUP_READ.test(w)) return "read"; if (HOOK_GROUP_WRITE.test(w)) return "write"; }
+  return "write";
+}
+const HOOK_FAMILY_READS: Record<string, RegExp> = {
+  kubectl: /^(?:get|describe|logs?|top|diff|explain|api-resources|api-versions|version|cluster-info|events|wait|port-forward|proxy|completion|kustomize|convert|options|help|plugin(?: list|$)|auth(?: can-i| whoami|$)|rollout (?:status|history)|config)(?: |$)/,
+  helm: /^(?:list|ls|get|history|hist|status|template|lint|diff|repo|dependency|dep|search|show|inspect|pull|fetch|package|version|env|plugin|create|verify|completion|registry|help)(?: |$)/,
+  terraform: /^(?:init|plan|validate|fmt|show|output|providers|version|graph|console|test|get|login|logout|metadata|modules|help|workspace(?: (?:list|show|select)|$)|state(?: (?:list|show|pull)|$))(?: |$)/,
+  pulumi: /^(?:preview|pre|whoami|version|about|login|logout|logs|help|new|convert|schema|gen-completion|watch-preview|plugin(?: (?:ls|list)|$)|stack(?: (?:ls|output|select|history|graph|export)|$)|config(?: (?:get|set|rm|cp|env ls)|$)|org(?: get-default|$)|policy ls|env (?:ls|get|open))(?: |$)/,
+  fly: /^(?:logs|status|releases|version|help|auth|doctor|dashboard|history|info|platform|open|proxy|ping|dig|(?:apps|ips|secrets|machine|machines|m|volumes|vol|certs|config|scale|image|orgs|checks|regions|postgres|pg|redis|ext|extensions|tokens|wireguard|services|consul|incidents) (?:list|ls|show|status|display|validate|info|current|env))(?: |$)/,
+  netlify: /^(?:dev|build|status|link|unlink|login|logout|open|help|watch|switch|logs|completion|serve|recipes|functions:(?:serve|list|invoke)|env:(?:list|get)|sites:list|status:hooks|logs:\w+|blobs:(?:list|get))(?: |$)/,
+  heroku: /^(?:logs|ps|ps:type|config|config:get|apps|apps:info|releases|releases:info|releases:output|addons|addons:info|status|whoami|login|logout|auth:[\w:]+|pg|pg:info|pg:diagnose|pipelines|pipelines:info|domains|access|regions|local(?::[\w:]+)?|help|version|git:remote|git:clone|labs|features|spaces|teams|orgs|buildpacks|stack|certs|drains|webhooks|keys|plugins(?::[\w:]+)?|update|autocomplete)(?: |$)/,
+  firebase: /^(?:emulators:start|emulators:exec|serve|login|logout|login:[\w:]+|projects:list|use|init|apps:list|apps:sdkconfig|hosting:channel:list|hosting:sites:list|functions:list|functions:log|functions:config:get|help|target(?::[\w:]+)?|open|setup:emulators:\w+|ext|ext:list|ext:info|database:get|firestore:indexes|remoteconfig:get|appdistribution:testers:list)(?: |$)/,
+  wrangler: /^(?:dev|login|logout|whoami|tail|init|generate|types|docs|help|version|build|check|pages dev|d1 (?:list|info|export)|d1 migrations list|(?:kv:key|kv key|kv:namespace|kv namespace|r2 bucket|r2 object|d1|pages project|pages deployment|queues|secret|deployments|versions|hyperdrive|vectorize|dispatch-namespace|workflows|containers) (?:list|get|info|view|tail|status|download))(?: |$)/,
+  railway: /^(?:status|logs|whoami|login|logout|link|unlink|list|open|variables|vars|environment|env|run|shell|help|version|docs|init|completion|connect)(?: |$)/,
+  eksctl: /^(?:get|info|version|help|completion|utils describe-[\w-]+)(?: |$)/,
+  vault: /^(?:status|version|login|read|list|print|path-help|help|server|agent|proxy|monitor|token (?:lookup|capabilities)|kv (?:get|list|metadata get)|policy (?:list|read|fmt)|auth (?:list|help)|secrets list|audit list|operator (?:members|raft list-peers|key-status|usage|diagnose)|plugin (?:list|info)|namespace (?:list|lookup)|lease lookup|events subscribe)(?: |$)/,
+  airflow: /^(?:version|info|cheat-sheet|standalone|webserver|api-server|scheduler|triggerer|dag-processor|celery (?:worker|flower)|kerberos|plugins|config (?:get-value|list)|db (?:check|check-migrations|shell)|dags (?:list|show|state|list-runs|list-jobs|next-execution|report|details|list-import-errors|test)|tasks (?:list|state|render|test|states-for-dag-run|failed-deps)|users list|roles list|connections (?:get|list)|variables (?:get|list)|pools (?:get|list)|providers [\w-]+|jobs check)(?: |$)/,
+  amtool: /^(?:alert(?: query)?|silence(?: query)?|check-config|config(?: routes(?: show| test)?)?|template render|cluster show|help|version)(?: [^ ]*=| [^ ]*=[^ ]*(?: |$)|$)/,
+  swa: /^(?:start|init|login|build|help|db)(?: |$)/,
+};
+const HOOK_FAMILY_ALIAS: Record<string, string> = { tofu: "terraform", terragrunt: "terraform", oc: "kubectl", kubecolor: "kubectl", flyctl: "fly", "netlify-cli": "netlify", "firebase-tools": "firebase", "static-web-apps-cli": "swa" };
+function hookLiveChange(s0: HookSegment, at: HookAt, cmd = ""): boolean {
+  let s = hookRunsAs(s0);
+  if ((s.program === "microk8s" || s.program === "k3s") && hookUnq(s.args[0] ?? "") === "kubectl") s = { ...s, program: "kubectl", args: s.args.slice(1) };
+  const p = HOOK_FAMILY_ALIAS[s.program] ?? s.program, a = s.args.map(hookUnq);
+  let w = hookCmdWords(s.args);
+  if (s.program === "terragrunt" && ["run-all", "run"].includes(w[0] ?? "")) w = w.slice(1);
+  const path = w.join(" ");
+  if ((a.length > 0 && a.every((x) => /^(?:-h|--help|-v|-V|--version|help|version)$/.test(x))) || w[0] === "completion") return false;
+  if (p === "kubectl" || p === "helm") {
+    if (p === "kubectl" && /^config use(?:-context)?$/.test(w.slice(0, 2).join(" "))) return hookProdName(w[2]);
+    if (!w.length || HOOK_FAMILY_READS[p]!.test(path) || (p === "kubectl" && a.some((x) => /^--dry-run(?:=(?:client|server))?$/.test(x)))) return false;
+    const ctx = /\bKUBECONFIG\b/.test(cmd || s0.raw) || a.some((x) => /^(?:--kubeconfig|--server|-s|--cluster)(?:=|$)/.test(x)) || at.remote ? null : hookKubeContext(a, at);
+    return !(ctx && HOOK_LOCAL_KUBE.test(ctx));
+  }
+  if (p === "aws") {
+    const [svc = "", op = ""] = w;
+    if (!svc || ["help", "configure", "sts"].includes(svc)) return false;
+    if (svc === "sso") return op === "login" && hookProdName(hookOpt(a, ["--profile", "--sso-session"]));
+    if (svc === "eks" && op === "update-kubeconfig") return [hookOpt(a, ["--name"]), hookOpt(a, ["--alias"]), hookOpt(a, ["--profile"])].some(hookProdName);
+    if (svc === "s3") return ["mv", "rm", "rb", "mb", "website"].includes(op) || (op === "sync" && a.includes("--delete"));
+    return !/^(?:describe|list|get|batch-get|head|lookup|search|scan|query|filter|test|validate|estimate|preview|simulate|detect|wait|tail|help)(?:-|$)/.test(op);
+  }
+  if (p === "gcloud") {
+    const v = w.filter((x) => !["alpha", "beta", "preview"].includes(x)), [g = "", sub = "", third = ""] = v;
+    if (!g || ["init", "version", "info", "help", "feedback", "cheat-sheet", "topic", "survey", "components", "auth", "docker"].includes(g)) return false;
+    if (g === "config") {
+      if (sub === "configurations") return third === "activate" ? hookProdName(v[3]) : third === "delete";
+      return sub === "set" && third === "project" && hookProdName(v[3]);
+    }
+    if (g === "container" && sub === "clusters" && third === "get-credentials") return hookProdName(v[3]) || hookProdName(hookOpt(a, ["--project"]));
+    if (g === "storage") return ["rm", "mv"].includes(sub) || (sub === "rsync" && a.some((x) => x.startsWith("--delete-unmatched-destination-objects")));
+    return hookGroupVerb(v) === "write";
+  }
+  if (p === "az") {
+    const [g = ""] = w;
+    if (!g || ["login", "logout", "version", "find", "upgrade", "interactive", "feedback", "configure", "init", "extension", "bicep", "config", "cloud", "self-test"].includes(g)) return false;
+    if (g === "account") return w[1] === "set" && hookProdName(hookOpt(a, ["--subscription", "-s", "--name", "-n"]));
+    if (g === "rest") return !/^(?:get|head)?$/i.test(hookOpt(a, ["--method", "-m"]) ?? "");
+    return hookGroupVerb(w) === "write";
+  }
+  if (p === "doctl") return !!w[0] && !["auth", "account", "version", "help", "completion"].includes(w[0]) && hookGroupVerb(w) === "write";
+  if (p === "gsutil") return ["mv", "mb", "rb", "acl", "iam", "defacl", "lifecycle", "retention", "setmeta"].includes(w[0] ?? "") || (w[0] === "rsync" && hookFlag(s.args, "d"));
+  if (p === "vercel") {
+    if (!w.length) return !(a.length > 0 && a.every((x) => /^(?:-h|--help|-v|--version|--debug|--cwd=.*|--token=.*)$/.test(x)));
+    return !/^(?:dev|build|link|pull|logs|ls|list|inspect|whoami|login|logout|help|switch|init|telemetry|bisect|open|(?:env|teams|team|projects|project|domains|domain|certs|cert|dns|alias|aliases|secrets|integration|blob|git) (?:ls|list|pull|inspect|switch))(?: |$)/.test(path);
+  }
+  if (p === "ansible-playbook") return !a.some((x) => /^(?:--check|-C|--syntax-check|--list-hosts|--list-tasks|--list-tags)$/.test(x));
+  if (p === "spark-submit") return !/^local(?:\[|$)/.test(hookOpt(a, ["--master"]) ?? "");
+  if (p === "yarn") return ["application", "app"].includes(a[0] ?? "") && a.some((x) => /^-(?:kill|updatePriority|movetoqueue|changeQueue|updateLifetime|signal|destroy|stop|start|flex|decommission|upgrade)$/i.test(x));
+  if (p === "dvc") return w[0] === "gc" && a.some((x) => /^(?:-c|--cloud)$/.test(x));
+  if (p === "gh") return (w[0] === "workflow" && ["run", "enable", "disable"].includes(w[1] ?? "")) || (["secret", "variable"].includes(w[0] ?? "") && ["set", "delete", "remove"].includes(w[1] ?? ""))
+    || (w[0] === "api" && a.some((x) => /\/dispatches\b/.test(x)) && (/^post$/i.test(hookOpt(a, ["-X", "--method"]) ?? "") || a.some((x) => /^(?:-[fF]|--field|--raw-field|--input)(?:=|$)/.test(x))));
+  if (p === "rclone") return w[0] === "sync" || w[0] === "bisync";
+  if (p === "azcopy") return w[0] === "sync" && a.some((x) => /^--delete-destination(?:=(?:true|prompt))?$/i.test(x));
+  if (p === "wrangler" && w[0] === "d1" && w[1] === "execute") return !a.includes("--local");
+  if (p === "railway" && ["variables", "vars"].includes(w[0] ?? "")) return a.some((x) => /^--set(?:=|$)/.test(x));
+  if (p === "fly" && !w.length) return false;
+  const reads = HOOK_FAMILY_READS[p];
+  return !!reads && w.length > 0 && !reads.test(path);
+}
+const HOOK_ENV_SETTING = /\[\s*(?:System\.)?Environment\s*\]\s*::\s*SetEnvironmentVariable\s*\((?![^)]*["']Process["'])[^)]*,[^)]*,/i;
+function hookAsRoot(s0: HookSegment): boolean {
+  const lead = hookShellSplit(s0.raw).map(hookUnq).filter((x) => !/^[A-Za-z_]\w*=/.test(x));
+  const root = basename((lead[0] ?? "").replace(/\\/g, "/")).toLowerCase();
+  if (root === "sudo" || root === "doas") {
+    let user = "root", i = 1;
+    for (; i < lead.length && lead[i]!.startsWith("-"); i++) {
+      const o = lead[i]!;
+      if (o === "--") { i++; break; }
+      if (/^(?:-u|--user)$/.test(o)) user = lead[++i] ?? "";
+      else if (/^--user=/.test(o)) user = o.slice(7);
+      else if (/^-u./.test(o)) user = o.slice(2);
+      else if ((HOOK_WRAPPERS[root] ?? []).includes(o)) i++;
+    }
+    return (i < lead.length || lead.slice(1, i).some((o) => /^(?:-[A-Za-z]*[si][A-Za-z]*|--shell|--login)$/.test(o))) && /^(?:root|0|#0)$/.test(user);
+  }
+  return false;
+}
+function hookMachineChange(s0: HookSegment, at: HookAt): boolean {
+  const s = hookRunsAs(s0), p = s.program, a = s.args.map(hookUnq), lc = a.map((x) => x.toLowerCase()), w = hookCmdWords(s.args);
+  if (p === "pkill" || p === "killall") return !a.some((x) => /^(?:-l|--list|-V|--version|-h|--help)$/.test(x));
+  if (p === "kill") {
+    const k = a.slice(a[0] === "-s" || a[0] === "-n" || a[0] === "--signal" ? 2 : /^-(?:\d+|[A-Z]+|SIG\w+)$/.test(a[0] ?? "") ? 1 : 0);
+    return k.filter((x) => x !== "--").some((x) => /^(?:0|-\d+)$/.test(x));
+  }
+  if (p === "taskkill") return lc.some((x) => /^[/-](?:im|fi)$/.test(x));
+  if (p === "kill-port" || p === "fkill") return a.length > 0;
+  if (p === "fuser") return a.some((x) => /^-[a-z]*k/.test(x));
+  if (p === "stop-process" || p === "spps") return !lc.some((x) => /^-(?:id|i)$/.test(x)) || lc.some((x) => /^-(?:n|na|nam|name|processname)$/.test(x));
+  if (p === "git" && hookSub(s) === "config") {
+    const g = hookGitArgs(s).slice(1).map(hookUnq);
+    if (!g.some((x) => x === "--global" || x === "--system")) return false;
+    const writes = g.some((x) => /^(?:--add|--unset|--unset-all|--replace-all|--edit|-e|--remove-section|--rename-section)$/.test(x));
+    if (!writes && g.some((x) => /^(?:--get|--get-all|--get-regexp|--get-urlmatch|--list|-l)$/.test(x))) return false;
+    const pos = g.filter((x) => !x.startsWith("-"));
+    return writes || ["set", "unset", "edit", "rename-section", "remove-section"].includes(pos[0] ?? "") || (!["get", "list"].includes(pos[0] ?? "") && pos.length >= 2);
+  }
+  if (p === "setx") return a.length > 0;
+  if (p === "reg") return /^(?:add|delete|import|restore|copy|load|unload)$/i.test(a[0] ?? "");
+  if (/^(?:(?:set|new|remove|rename|clear|copy|move)-itemproperty|(?:new|remove|set)-item)$/.test(p)) return /(?:^|[\s'"])(?:HKLM|HKCU|HKCR|HKU|HKCC|Registry::)[:\\]/i.test(s.raw);
+  if (p === "systemctl") return !a.includes("--user") && /^(?:start|stop|restart|reload|try-restart|reload-or-restart|try-reload-or-restart|kill|enable|isolate|set-default|set-property|edit|revert|preset|link|reenable)$/.test(w[0] ?? "");
+  if (p === "service") return /^(?:start|stop|restart|reload|force-reload)$/.test(w[1] ?? "");
+  if (/^(?:restart|stop|start|set|suspend|resume|new|remove)-service$/.test(p)) return true;
+  if (p === "sc") return /^(?:stop|start|config|delete|create|pause|failure)$/i.test(a[0] ?? "");
+  if (p === "launchctl") return /^(?:load|unload|bootstrap|bootout|kickstart|enable|disable|kill|remove|submit|config)$/.test(w[0] ?? "");
+  if (["winget", "choco", "scoop"].includes(p)) return /^(?:install|upgrade|uninstall|remove|update|import|configure|add|rm)$/i.test(w[0] ?? "");
+  if (["apt", "apt-get", "aptitude"].includes(p)) return /^(?:upgrade|dist-upgrade|full-upgrade|remove|purge|autoremove)$/.test(w[0] ?? "");
+  if (["dnf", "yum", "microdnf"].includes(p)) return /^(?:remove|erase|autoremove|distro-sync)$/.test(w[0] ?? "") || (/^(?:upgrade|update)$/.test(w[0] ?? "") && w.length === 1);
+  if (p === "pacman") return a.some((x) => /^-(?:S[a-z]*u|R)[a-z]*$/.test(x));
+  if (p === "zypper") return /^(?:update|up|dup|dist-upgrade|remove|rm|patch)$/.test(w[0] ?? "");
+  if (p === "brew") return (w[0] === "upgrade" && w.length === 1) || /^(?:uninstall|remove|rm|untap)$/.test(w[0] ?? "");
+  if (p === "snap") return /^(?:remove|refresh|revert|disable)$/.test(w[0] ?? "");
+  if (p === "dotnet" && w[0] === "tool") return /^(?:install|update|uninstall)$/.test(w[1] ?? "") && a.some((x) => /^(?:-g|--global|--tool-path(?:=.*)?)$/.test(x));
+  if (p === "dotnet" && w[0] === "dev-certs") return a.some((x) => /^(?:--trust|-t|--clean|-c|--import|-i)$/.test(x));
+  if (p === "playwright") return (w[0] === "install" && a.includes("--with-deps")) || w[0] === "install-deps";
+  if (p === "update-ca-certificates" || p === "update-ca-trust") return true;
+  if (p === "trust") return /^(?:anchor|extract-compat)$/.test(w[0] ?? "");
+  if (p === "security") return /^(?:add-trusted-cert|remove-trusted-cert|delete-certificate|add-certificates|authorizationdb|set-keychain-settings)$/.test(w[0] ?? "");
+  if (p === "certutil") return lc.some((x) => /^-(?:addstore|delstore|importpfx|repairstore)$/.test(x));
+  if (p === "import-certificate" || p === "import-pfxcertificate") return true;
+  if ((p === "chmod" || p === "chown") && hookFlag(s.args, "R", ["--recursive"])) {
+    if (p === "chmod" && a.some((x) => /^(?:0?777|[ao]?\+[rwxX]*w[rwxX]*)$/.test(x))) return true;
+    return w.slice(1).some((t) => { const e = hookExpand(t, at); return e === null || hookInProject(resolvePath(at.cwd, e), at) === null; });
+  }
+  return false;
+}
+function hookPublishMore(segs: HookSegment[]): boolean {
+  const tagged = new Set<string>();
+  for (const s of segs) {
+    if (s.program === "gh" && hookSub(s) === "pr" && hookSub(s, 1) === "review" && s.args.some((a) => /^(?:-a|--approve)$/.test(hookUnq(a)))) return true;
+    if (s.program === "gh" && hookSub(s) === "api" && s.args.some((a) => /\bpulls\/\d+\/reviews\b/.test(hookUnq(a)))
+      && s.args.some((a) => /\bevent=APPROVE\b/i.test(hookUnq(a)))) return true;
+    if (s.program === "git" && hookSub(s) === "tag") {
+      const g = hookGitArgs(s).slice(1).map(hookUnq), pos: string[] = [];
+      for (let i = 0; i < g.length; i++) { if (/^(?:-m|-F|-u|--message|--file|--local-user|--cleanup)$/.test(g[i]!)) { i++; continue; } if (!g[i]!.startsWith("-")) pos.push(g[i]!); }
+      if (!g.some((x) => /^(?:-d|--delete|-l|--list|-v|--verify)$/.test(x)) && pos[0]) tagged.add(pos[0]);
+      continue;
+    }
+    if (s.program === "git" && hookSub(s) === "push") {
+      const g = hookGitArgs(s).slice(1).map(hookUnq);
+      if (g.some((x) => x === "--tags" || x === "--follow-tags")) return true;
+      const refs = g.filter((x) => !x.startsWith("-")).slice(1).map((x) => x.replace(/^\+/, "").split(":").pop()!);
+      if (refs.some((r) => r.startsWith("refs/tags/") || tagged.has(r) || /^v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(r))) return true;
+      continue;
+    }
+    if (["docker", "podman", "nerdctl"].includes(s.program)) {
+      const w = hookCmdWords(s.args), a = s.args.map(hookUnq);
+      const build = w[0] === "build" || (w[0] === "buildx" && ["build", "b", "bake"].includes(w[1] ?? "")) || (w[0] === "image" && w[1] === "build") || (w[0] === "builder" && w[1] === "build");
+      if (build && a.some((x) => x === "--push" || /^--output=.*type=registry/.test(x) || /^--output=.*push=true/.test(x))) return true;
+    }
+  }
+  return false;
+}
+function hookGitDiscard(s: HookSegment, at: HookAt): boolean {
+  if (s.program === "gh") return hookSub(s) === "pr" && hookSub(s, 1) === "merge" && s.args.some((x) => /^(?:--delete-branch|-d)$/.test(hookUnq(x)));
+  if (s.program !== "git") return false;
+  const sub = hookSub(s), g = hookGitArgs(s).slice(1).map(hookUnq);
+  if (!["checkout", "restore", "switch"].includes(sub)) return false;
+  const wide = (paths: string[]): boolean => paths.some((p) => {
+    if (/^(?:\.|\.\/|:\/|:\/\*|:\/\.|:|\*\*|-A|--all)$/.test(p) || /[*?[]/.test(p) || /^:\(/.test(p) || hookGitElsewhere(s, at.cwd)) return true;
+    try { return statSync(resolvePath(at.cwd, p)).isDirectory(); } catch { return false; }
+  });
+  if (sub === "switch") return g.some((x) => /^(?:-f|--force|--discard-changes)$/.test(x));
+  if (sub === "checkout") {
+    if (g.some((x) => /^(?:-f|--force)$/.test(x))) return true;
+    const dd = g.indexOf("--");
+    if (dd >= 0) return wide(g.slice(dd + 1));
+    if (g.some((x) => /^(?:-b|-B|--orphan|--detach|-t|--track)$/.test(x))) return false;
+    const pos = g.filter((x) => !x.startsWith("-"));
+    return wide(pos);
+  }
+  if (g.some((x) => /^(?:-S|--staged)$/.test(x)) && !g.some((x) => /^(?:-W|--worktree)$/.test(x))) return false;
+  const paths: string[] = [];
+  for (let i = 0; i < g.length; i++) { if (/^(?:-s|--source)$/.test(g[i]!)) { i++; continue; } if (g[i] !== "--" && !g[i]!.startsWith("-")) paths.push(g[i]!); }
+  return wide(paths);
+}
+function hookDataDrops(s0: HookSegment): boolean {
+  const s = hookRunsAs(s0), p = s.program, a = s.args.map(hookUnq), w = hookCmdWords(s.args);
+  if (p === "dotnet" && w[0] === "ef" && w[1] === "database") return w[2] === "drop" || (w[2] === "update" && w[3] === "0");
+  if (p === "dotnet-ef" && w[0] === "database") return w[1] === "drop" || (w[1] === "update" && w[2] === "0");
+  if (p === "bq") return w[0] === "rm" || (["load", "query"].includes(w[0] ?? "") && a.some((x) => /^--replace(?:=true)?$/.test(x))) || (w[0] === "cp" && a.some((x) => /^(?:-f|--force(?:=true)?)$/.test(x)));
+  if (p === "mlflow") return w[0] === "gc";
+  return false;
+}
+const HOOK_REGEN = new Set([...HOOK_BUILD_OUTPUT, ".venv", ".mypy_cache", ".ruff_cache", ".tox", "bin", "obj"]);
+const HOOK_REGEN_UNTRACKED = new Set(["build", "dist", "out", "target", "tmp", "coverage", "bin", "obj"]);
+const HOOK_REGEN_FIND = new Set(["node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".next", ".nuxt", ".turbo", ".parcel-cache", "bin", "obj"]);
+function hookGitAsk(dir: string, args: string[]): { status: number; out: string } | null {
+  const r = spawnSync("git", ["-c", "core.fsmonitor=false", "--no-optional-locks", ...args], { cwd: dir, encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  return typeof r.status === "number" && typeof r.stdout === "string" ? { status: r.status, out: r.stdout } : null;
+}
+function hookBuildOwned(dir: string, at: HookAt, rel: string | null, name: string): boolean {
+  if (existsSync(joinPath(at.projectDir, ".gitmodules"))) return false;
+  const ic = process.platform === "win32" ? "icase," : "";
+  if (rel !== null) {
+    const ign = hookGitAsk(dir, ["check-ignore", "-q", "--", `${rel}/`]);
+    if (ign?.status !== 0) return false;
+    const spec = `:(${ic}literal)${rel}`, tracked = hookGitAsk(dir, ["ls-files", "-z", "--", spec]);
+    return tracked?.status === 0 && tracked.out.length === 0;
+  }
+  const spec = `:(${ic}glob)**/${name}/**`;
+  const tracked = hookGitAsk(dir, ["ls-files", "-z", "--", spec]), loose = hookGitAsk(dir, ["ls-files", "-z", "--others", "--exclude-standard", "--", spec]);
+  return tracked?.status === 0 && tracked.out.length === 0 && loose?.status === 0 && loose.out.length === 0;
+}
+function hookNoLinksUnder(abs: string): boolean {
+  try {
+    const todo = [abs];
+    let seen = 0;
+    while (todo.length) {
+      const d = todo.pop()!;
+      let ents;
+      try { ents = readdirSync(d, { withFileTypes: true }); } catch (e: any) { return d === abs && e?.code === "ENOENT"; }
+      for (const e of ents) {
+        if (++seen > 2000 || e.isSymbolicLink()) return false;
+        if (e.isDirectory()) todo.push(joinPath(d, e.name));
       }
     }
     return true;
   } catch { return false; }
+}
+function hookDeleteAlone(s: HookSegment, cmd: string): boolean {
+  if (/<\(|>\(|\$\(|`|&/.test(s.raw)) return false;
+  let found = false;
+  for (let k = cmd.indexOf(s.raw); k >= 0; k = cmd.indexOf(s.raw, k + 1)) {
+    found = true;
+    const before = cmd.slice(0, k).replace(/[ \t]+$/, ""), after = cmd.slice(k + s.raw.length).replace(/^[ \t]+/, "");
+    if ((/\|$/.test(before) && !/\|\|$/.test(before)) || (/&$/.test(before) && !/&&$/.test(before))) return false;
+    if ((/^\|/.test(after) && !/^\|\|/.test(after)) || (/^&/.test(after) && !/^&&/.test(after))) return false;
+  }
+  return found;
+}
+const hookRegenTarget = (t: string, at: HookAt): boolean => {
+  const last = t.replace(/\/$/, "").split("/").pop() ?? "";
+  return hookRegenPath(t, at, HOOK_REGEN) && (!HOOK_REGEN_UNTRACKED.has(last) || hookBuildOwned(at.cwd, at, t.replace(/^\.\//, "").replace(/\/$/, ""), last));
+};
+function hookTypedRegenDelete(segs: HookSegment[], cmd: string, at: HookAt): boolean {
+  const s = segs[0];
+  if (!s || at.followed !== undefined || process.env.CDPATH || process.env.BASH_ENV || !hookFlat(cmd)) return false;
+  try { if (hookInProject(at.home, at) || hookInProject(realPath(at.home), at)) return false; } catch { return false; }
+  const words = hookShellSplit(s.raw).filter((x) => !/^(\d+|&)?[<>]/.test(x));
+  const first = (words[0] ?? "").toLowerCase();
+  if (!["rm", "remove-item", "ri", "find"].includes(first) || !hookDeleteAlone(s, cmd)) return false;
+  const typed = (targets: string[]): boolean => targets.length > 0 && targets.length <= 32 && targets.every((t) => hookRegenTarget(t, at));
+  if (first === "rm") {
+    const targets: string[] = []; let opts = true;
+    for (const x of words.slice(1)) {
+      if (opts && x === "--") { opts = false; continue; }
+      if (opts && x.startsWith("-")) { if (/^-[rRfv]+$/.test(x) || ["--recursive", "--force", "--verbose"].includes(x)) continue; return false; }
+      const t = /^(["'])([A-Za-z0-9._@+/-]+)\1$/.exec(x)?.[2] ?? x;
+      if (/[\\"'$`*?[{]/.test(t)) return false;
+      targets.push(t);
+    }
+    return typed(targets) && (at.posixShell === true || targets.every((t) => hookNoLinksUnder(resolvePath(at.cwd, t))));
+  }
+  if (first === "remove-item" || first === "ri") {
+    const targets: string[] = [];
+    for (let i = 1; i < words.length; i++) {
+      const x = hookUnq(words[i]!), lx = x.toLowerCase();
+      if (/^-(?:r|re|rec|recu|recur|recurs|recurse|fo|for|forc|force)$/.test(lx) || /^-(?:ea|erroraction):\w+$/.test(lx) || lx === "-confirm:$false") continue;
+      if (/^-(?:path|literalpath|lp|p)$/.test(lx)) { const v = words[++i]; if (!v) return false; targets.push(...v.split(",").map(hookUnq)); continue; }
+      if (x.startsWith("-")) return false;
+      targets.push(...x.split(",").map(hookUnq).filter(Boolean));
+    }
+    const slashed = targets.map((t) => t.replace(/\\/g, "/"));
+    return typed(slashed) && slashed.every((t) => hookNoLinksUnder(resolvePath(at.cwd, t)));
+  }
+  if (first === "find") {
+    const a = words.slice(1).map(hookUnq);
+    const start = a[0] ?? "";
+    if (start.startsWith("-")) return false;
+    if (start === "." || start === "./") { try { if (hookInProject(realPath(at.cwd), at) === null) return false; } catch { return false; } }
+    else if (!hookRegenPath(start, at, new Set([start.replace(/^\.\//, "").replace(/\/$/, "").split("/").pop()!]))) return false;
+    const names: string[] = []; let typeD = false, exec = false;
+    for (let i = 1; i < a.length; i++) {
+      const x = a[i]!;
+      if (x === "-name" || x === "-iname") { const v = a[++i]; if (!v || /[*?[\]\\]/.test(v)) return false; names.push(v); continue; }
+      if (x === "-type") { if (a[++i] !== "d") return false; typeD = true; continue; }
+      if (x === "-maxdepth" || x === "-mindepth") { if (!/^\d+$/.test(a[++i] ?? "")) return false; continue; }
+      if (x === "(" || x === "\\(") {
+        let j = i + 1, want = true;
+        for (; j < a.length && a[j] !== ")" && a[j] !== "\\)"; j++) {
+          if (want && (a[j] === "-name" || a[j] === "-iname")) { const v = a[++j]; if (!v || /[*?[\]\\]/.test(v)) return false; names.push(v); want = false; continue; }
+          if (!want && (a[j] === "-o" || a[j] === "-or")) { want = true; continue; }
+          return false;
+        }
+        if (j >= a.length || want) return false;
+        i = j; continue;
+      }
+      if (x === "-prune") continue;
+      if (x === "-exec" && a[i + 1] === "rm" && /^-[rRf]+$/.test(a[i + 2] ?? "") && a[i + 3] === "{}" && ["+", ";", "\\;"].includes(a[i + 4] ?? "") && i + 5 === a.length) { exec = true; break; }
+      return false;
+    }
+    return typeD && exec && names.length > 0 && names.every((n) => HOOK_REGEN_FIND.has(n)
+      && (!HOOK_REGEN_UNTRACKED.has(n) || hookBuildOwned(at.cwd, at, null, n)));
+  }
+  return false;
 }
 const HOOK_NOT_FLAT = /(?<![\w./:@-])(?:cd|pushd|popd|chdir|source|eval|function|trap|alias|for|while|until|select)(?![\w-])|(?<=^|[\s;&|(){}!])\.\s+[^\s&|;)<>#-]|[\w-]\s*\(\s*\)|CDPATH|BASH_ENV|~/;
 const hookPlainBang = (text: string): boolean => { const b = /^#!(.*)/.exec(text)?.[1]; return b === undefined || hookPlainShell(b.trim().split(/\s+/)); };
@@ -3522,7 +4130,7 @@ function hookFollowSegs(segs: HookSegment[], at: HookAt, rules: HookRule[], w: H
   for (let i = 0; i < segs.length; i++) {
     const dir = dirs[i]; if (dir === null || dir === undefined) continue;
     const s = hookUnwrap(segs[i]!);
-    const trust = (): boolean => w.trust && !hookMovesCwd(segs[i]!);
+    const trust = (): boolean => w.trust && !hookMovesCwd(segs[i]!) && (w.depth > 0 || i === 0);
     const file = (p: string | undefined): HookFile | null => (p ? hookReadFile(p, dir, at) : null);
     const leaf = (f: HookFile, lines: number): HookFile => { if (w.depth > 0) hookSpend(w, lines, f); return f; };
     const redirIn = s.raw.match(/(?:^|[^<])<(?![<(])\s*([^\s<>|&;()]+)/)?.[1];
@@ -3639,8 +4247,8 @@ function hookSubject(category: string, segs: HookSegment[], cwdAbs: string, proj
 const hookIsOurs = (h: any): boolean => typeof h?.command === "string" && /\bhook (pretool|posttool|session|prompt|notice)\b/.test(h.command) && /decidio|cli\.(js|ts)/.test(h.command);
 export const hookIsCommittedLine = (h: any): boolean => typeof h?.command === "string"
   && /[\\/]\.claude[\\/]+decidio[\\/]+launch\.mjs["']?\s+(?:pretool|posttool|session|prompt|notice)\b/.test([h.command, ...(Array.isArray(h.args) ? h.args.filter((x: unknown) => typeof x === "string") : [])].join(" "));
-export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json (with its launcher in .claude/decidio/), so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
-export const LAUNCHER_SHA256 = "a26b98be8f529031abb17fca3cc0cd37310857d6727ef45965fc0188d4cafeda";
+export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json, and its launcher, package.json and package-lock.json are written to .claude/decidio/, so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
+export const LAUNCHER_SHA256 = "28d55719d0b5032d00da1f9068b4df4fd6047e81dea60e3442d45bf6acaa855e";
 export const launcherSha256 = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 function hookLauncherMismatch(at: HookAt): string | null {
   let text: string;
@@ -4540,6 +5148,13 @@ export const GUARD_PAUSE_KINDS = { deletes: "delete-recursive", git: "git-rewrit
 export function guardPauseWordFor(category: string): string {
   return (Object.entries(GUARD_PAUSE_KINDS).find(([, c]) => c === category)?.[0]) ?? category;
 }
+function hookPauseWay(g: { category: string; offSwitch?: boolean; cats?: () => string[] | null }): string {
+  if (g.offSwitch) return "";
+  let cats: string[] | null = null;
+  try { cats = g.cats ? g.cats() : null; } catch { cats = null; }
+  const kinds = [...new Set((cats ?? [g.category]).map(guardPauseWordFor).filter((k) => Object.hasOwn(GUARD_PAUSE_KINDS, k)))];
+  return kinds.length ? ` If commands like this are routine for this session, the user can type "decidio pause ${kinds.join(" ")}" to let them run without approval (whoever approves this computer's commands confirms it in Slack, Teams or the Decidio phone app; each command that runs under it is recorded).` : "";
+}
 export function guardPauseAsk(prompt: unknown, own: readonly string[] = []): { all: true } | { kinds: string[] } | { unknown: string[] } | { guard: true } | { tooMany: true } {
   const m = typeof prompt === "string" ? /^\s*decidio\s+pause((?:[\s,]+(?:--)?[a-z0-9-]+)*)\s*[.!]?\s*$/i.exec(prompt) : null;
   const raw = (m?.[1] ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean);
@@ -5047,11 +5662,19 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
     const unread = (e: any): number => deny(e instanceof HookTooNested ? `Decidio: ${e.message}. Nothing ran. Split it into smaller commands.`
       : e instanceof HookTooMuch ? `Decidio: ${e.message}. Nothing ran. Ask the user to run it, or run a smaller target.`
       : `Decidio hook: ${e?.message ?? e} - every command is refused until it is fixed.`);
-    const lineChecks = (line: string): { refused: number } | { rule: (HookRule & { where?: HookWhere }) | null } => {
+    const lineChecks = (line: string, lat: HookAt = at): { refused: number } | { rule: (HookRule & { where?: HookWhere }) | null } => {
+      const first = lineChecksOnce(line, lat);
+      if ("refused" in first || !HOOK_LONE_AMP.test(line)) return first;
+      const second = hookAsText(() => lineChecksOnce(line, lat));
+      if ("refused" in second) return second;
+      if (!first.rule || (second.rule?.category === "decidio-guard" && first.rule.category !== "decidio-guard")) return second;
+      return first;
+    };
+    const lineChecksOnce = (line: string, lat: HookAt): { refused: number } | { rule: (HookRule & { where?: HookWhere }) | null } => {
       try {
         if (hookForgesPrompt(line)) return { refused: deny("Decidio: an agent can't pause or resume Decidio's guard - only the person does, by typing \"decidio pause\" or \"decidio start\" themselves. Nothing ran. Tell the user if they want it paused.") };
         if (hookSelfDecides(line)) return { refused: deny("Decidio: an agent can't decide an approval - `approvals approve|reject` is the person's, and the person decides on their phone or in Slack or Teams (their own agent's requests only there; a teammate's also on the web app). Nothing ran. Tell the user which decision is waiting; never try another way to decide it.", "Decidio: the agent tried to decide an approval - refused") };
-        return { rule: hookMatch(line, at) };
+        return { rule: hookMatch(line, lat) };
       } catch (e: any) { return { refused: unread(e) }; }
     };
     if (tool === "Bash" || tool === "PowerShell") {
@@ -5090,21 +5713,27 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       if (!command.trim()) return 0;
       const lc = lineChecks(command); if ("refused" in lc) return lc.refused;
       const segs = hookSegments(command);
+      const asText = HOOK_LONE_AMP.test(command);
+      const segs2 = asText ? hookAsText(() => hookSegments(command)) : null;
       let rule = lc.rule, followed: HookFollowed | null = null;
-      if (!rule) { try { followed = hookFollow(segs, at); rule = followed?.rule ?? null; } catch (e: any) { return unread(e); } }
+      if (!rule) { try { followed = hookFollow(segs, at) ?? (segs2 ? hookAsText(() => hookFollow(segs2, at)) : null); rule = followed?.rule ?? null; } catch (e: any) { return unread(e); } }
       if (tool === "Bash" && !grantToken && inCloudSession() && opts.policy && (!rule || rule.category === "decidio-guard") && hookSetupCommit(command, segs, at))
         return out({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: GUARD_TURN_ON_ASK } });
       if (tool === "Bash" && !grantToken && inCloudSession() && opts.policy && rule?.category === "decidio-guard" && /\bgit\b/.test(command) && /\bcommit\b/.test(command)
         && /\.claude[\\/]+(?:settings\.json|decidio)/.test(command) && hookSetupCommit(SETUP_COMMIT_EXACT, hookSegments(SETUP_COMMIT_EXACT), at))
         denyNote = ` To commit Decidio's setup, run exactly this one line instead - Claude Code then asks the person to confirm it: ${SETUP_COMMIT_EXACT}`;
+      if (tool === "Bash" && rule?.category === "decidio-guard") {
+        try { const h = hookGuardHits(segs, at, command); if (!denyNote && h.length && h.every((x) => x.key.startsWith("mention:"))) denyNote += " If this only reads Decidio's files, run it as a plain read (grep, cat, head, tail, ls, stat) on the file itself; that runs."; }
+        catch { }
+      }
       if (!rule) return 0;
       const canonical = command.replace(/\s+/g, " ").trim();
       const base = rule.where && rule.where !== "here" ? { fingerprint: null, display: "text-only (runs on another machine or in a container)" } : hookSubject(rule.category, segs, cwdAbs, projectDir, at, command);
       const subject = followed ? { fingerprint: `${base.fingerprint ?? ""}\nfile:${followed.rel}:${followed.sha}${followed.via ? `\nvia:${followed.via.join(",")}` : ""}`, display: followed.rel } : base;
-      const offSwitch = rule.category === "decidio-guard" || hookEditsGuard(command, at);
+      const offSwitch = rule.category === "decidio-guard" || hookEditsGuard(command, at) || (asText && hookAsText(() => hookEditsGuard(command, at)));
       const lineRead = command;
       g = { category: rule.category, isFile: false, text: canonical, binding: canonical + "\n" + (subject.fingerprint ?? ""), subject, identity: { command: canonical, subject: subject.fingerprint ?? "" }, segs, offSwitch,
-        cats: () => { try { return hookCategories(lineRead, segs, at); } catch { return null; } },
+        cats: () => { try { const a = hookCategories(lineRead, segs, at); return segs2 ? [...new Set([...a, ...hookAsText(() => hookCategories(lineRead, segs2, at))])] : a; } catch { return null; } },
         ...(followed ? { scriptLine: hookCut(hookRedact(`${followed.rel}:${followed.line}: ${followed.text.replace(/\s+/g, " ").trim()}`), 160) } : {}) };
     } else if (tool === "Write" || tool === "Edit" || tool === "MultiEdit") {
       const fc = hookFileGuard(tool, input.tool_input, at);
@@ -5123,11 +5752,11 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       const server = hookMcpServer(input, tool);
       const m = hookMcpCall(tool, input.tool_input, server, at);
       let category = m && "category" in m ? m.category : null;
-      if (m && "line" in m) { const lc = lineChecks(m.line); if ("refused" in lc) return lc.refused; category = lc.rule?.category ?? null; }
+      if (m && "line" in m) { const lc = lineChecks(m.line, { ...at, followed: false, remote: true }); if ("refused" in lc) return lc.refused; category = lc.rule?.category ?? null; }
       if (!category) return 0;
       const binding = `${tool}\n${JSON.stringify(hookSorted(input.tool_input ?? null))}`;
       g = { category, isFile: false, mcp: true, text: hookMcpText(tool, input.tool_input), binding, subject: { fingerprint: null, display: "text-only (an MCP tool call: its arguments bind it)" }, identity: { call: binding }, segs: null,
-        offSwitch: category === "decidio-guard" || (!!m && "line" in m && hookEditsGuard(m.line, at)) };
+        offSwitch: category === "decidio-guard" || (!!m && "line" in m && (hookEditsGuard(m.line, at) || (HOOK_LONE_AMP.test(m.line) && hookAsText(() => hookEditsGuard(m.line, at))))) };
     } else if (HOOK_HOST === "cursor" && !CURSOR_READ_TOOLS.has(tool) && hookToolNamesGuarded(input.tool_input, cwdAbs, at)) {
       return deny(`Decidio: this ${tool || "tool"} call names a file that turns Decidio's hook on or off, and Decidio doesn't read this Cursor tool yet, so it was refused. Nothing ran. If the user wants that file changed, they change it themselves.`, `Decidio: a ${tool || "tool"} call on Decidio's own hook files was refused.`);
     } else return 0;
@@ -5161,7 +5790,7 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
       };
       if (inCloudSession() && opts.policy) {
         if (!g.offSwitch && !g.isFile && tool === "Bash" && sessionId) return connectorAsk(true);
-        return deny(`Decidio: "${short}" is a ${g.category} ${w.noun} that needs a person's approval, and in a Claude Code cloud session Decidio approves only a shell command, through the Decidio approvals plugin - this ${w.noun} can't be approved that way. ${w.ran} ${g.offSwitch ? "A change that switches Decidio's check off is the person's to make themselves." : "Tell the user what it would do; they can make the change themselves."}`,
+        return deny(`Decidio: "${short}" is a ${g.category} ${w.noun} that needs a person's approval, and it can't be approved from a Claude Code cloud session. ${w.ran} ${g.offSwitch ? "A change that switches Decidio's check off is the person's to make themselves." : "Tell the user what it would do; they can make the change themselves."}`,
           `Decidio: "${short}" can't be approved in this session.`);
       }
       let got = await hookProvision(opts.policy);
@@ -5275,7 +5904,7 @@ export async function cmdHookPretool(opts: { unconnected: "tell" | "hold"; polic
         ? `Don't start a watcher (this sandbox reaches neither npm nor Decidio). ${CODEX_RETRY(w.noun)}`
         : HOOK_HOST === "cursor" ? CURSOR_WAIT(auth.decisionId, w.noun)
         : `Run \`npx @decidio/sdk hook wait ${auth.decisionId}\` in the background, then retry EXACTLY the same ${w.noun} once it's approved.`}\n`
-      + `Decidio: "${short}" needs a person's approval - decision ${dLabel} is in ${CONNECTED_APPROVER ? `${CONNECTED_APPROVER}'s` : "their"} queue${where ? ` (${where})` : ""}; they see it on their phone, Slack, Teams or the web. ${w.ran} Tell the user it is waiting for ${CONNECTED_APPROVER ?? "the approver"}.${CONNECTED_UNANSWERED ? ` If nobody has said yet whether another person approves this computer's requests, tell the user: "Should another person approve this?" is answered once on Decidio's Coding Agents page${CONNECTED_APP_URL ? ` (${CONNECTED_APP_URL}/connect/agents/coding)` : ""}, by the workspace owner's rule or by the computer's own person. A request made before the answer keeps it: its owner can't approve that one - another approver can, or ask again in a new session.` : ""} ${HOOK_HOST === "codex" ? `To continue: wait 10 seconds and retry EXACTLY the same ${w.noun}, at most 4 times; after that, once the user says it's decided, retry it` : HOOK_HOST === "cursor" ? `To continue: run \`npx @decidio/sdk hook wait ${auth.decisionId} --host cursor\` (it returns when they decide), then retry EXACTLY the same ${w.noun}` : `To continue: run \`npx @decidio/sdk hook wait ${auth.decisionId}\` in the background (it returns when they decide), then retry EXACTLY the same ${w.noun}`} - not a variant of it, and do not work around this gate.`,
+      + `Decidio: "${short}" needs a person's approval - decision ${dLabel} is in ${CONNECTED_APPROVER ? `${CONNECTED_APPROVER}'s` : "their"} queue${where ? ` (${where})` : ""}; they see it on their phone, Slack, Teams or the web. ${w.ran} Tell the user it is waiting for ${CONNECTED_APPROVER ?? "the approver"}.${hookPauseWay(g)}${CONNECTED_UNANSWERED ? ` If nobody has said yet whether another person approves this computer's requests, tell the user: "Should another person approve this?" is answered once on Decidio's Coding Agents page${CONNECTED_APP_URL ? ` (${CONNECTED_APP_URL}/connect/agents/coding)` : ""}, by the workspace owner's rule or by the computer's own person. A request made before the answer keeps it: its owner can't approve that one - another approver can, or ask again in a new session.` : ""} ${HOOK_HOST === "codex" ? `To continue: wait 10 seconds and retry EXACTLY the same ${w.noun}, at most 4 times; after that, once the user says it's decided, retry it` : HOOK_HOST === "cursor" ? `To continue: run \`npx @decidio/sdk hook wait ${auth.decisionId} --host cursor\` (it returns when they decide), then retry EXACTLY the same ${w.noun}` : `To continue: run \`npx @decidio/sdk hook wait ${auth.decisionId}\` in the background (it returns when they decide), then retry EXACTLY the same ${w.noun}`} - not a variant of it, and do not work around this gate.`,
       `Decidio: waiting for ${CONNECTED_APPROVER ?? "a person"}'s approval${CONNECTED_WORKSPACE ? ` in workspace ${CONNECTED_WORKSPACE}` : ""} (${dLabel})${where ? ` - ${where}` : ""}. ${w.ran} ${HOOK_HOST === "codex" ? "Codex retries for about a minute; after that, tell Codex once you've decided." : HOOK_HOST === "cursor" ? "Cursor waits and continues once it is approved." : "Claude waits in the background and continues once it is approved."}`);
     if (st.state === "rejected" && unansweredOf(st)) return deny(`Decidio: "${short}" closed unanswered (decision ${dLabel}) - ${UNANSWERED_WORDS} ${w.ran} If it is still needed, retry EXACTLY the same ${w.noun} to ask again. ${NOT_ANOTHER_WAY}`, `Decidio: ${auth.decisionId} unanswered`);
     if (st.state === "rejected" || st.state === "blocked") return deny(`Decidio: "${short}" was ${st.state} (decision ${dLabel}${st.reason ? `: ${st.reason}` : ""}) for this exact change (${hookRedact(g.subject.display)}) - ${st.state === "rejected" ? "the person refused it" : "it was blocked"}. Do not retry it or a variant of it; tell the user. ${NOT_ANOTHER_WAY} ${notAroundANo(HOOK_HOST, CONNECTED_APPROVER, st.state === "blocked")} ${g.subject.fingerprint ? w.anew : ""}`.trim(), `Decidio: ${auth.decisionId} ${st.state}`);
