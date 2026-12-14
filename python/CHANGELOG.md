@@ -6,6 +6,17 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.27.6 - `init` guides a workspace member, and the README is corrected (2026-12-14)
+
+- **`init` tells a workspace member where to add an agent.** Only the workspace owner registers an agent from the command line. A
+  member who runs `init` or `quickstart` is now told to ask for the agent on the web, Agents › Add an agent, where the owner allows
+  it, in place of the server's raw refusal. The command still exits 1 and writes nothing.
+- **The README is corrected.** It no longer says the package has no provenance attestation or repository link: PyPI serves
+  each release's attestation, which names its public source repository. Against hosted Decidio, resume parked actions with
+  the worker; the signed resume webhook is for operator deployments. Nothing to do on upgrade.
+- The version moves with `@decidio/sdk` 0.27.6, whose other changes are for the coding-agent hook (database passwords
+  masked on the approval card, the hook's release in the cloud request code, and the update notice on the first prompt).
+
 ## 0.27.5 - the version moves with @decidio/sdk (2026-12-14)
 
 - **No change to the package's code or behavior.** The version moves with `@decidio/sdk` 0.27.5, a release for the coding-agent

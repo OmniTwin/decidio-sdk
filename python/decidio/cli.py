@@ -645,6 +645,20 @@ def _block(n: str, title: str, rows, tone: Optional[str] = None) -> None:
 _APP_URL_SHAPE = _re_did.compile(r"^https?://[\x21-\x7e]+$")
 
 
+def _register_owner_only(body):
+    """The registration door's answer to a workspace member: only the owner registers an agent there."""
+    return isinstance(body, dict) and isinstance(body.get("error"), str) and _re_did.match(r"owner only\b", body["error"], _re_did.I) is not None
+
+
+def _member_init_words(app):
+    """What `init` says to a member, whose agent the owner allows from the web."""
+    return [
+        "✘ Only the workspace owner can register an agent from the command line, and you are a member of this workspace.",
+        f"  Ask for your agent on the web instead: Agents › Add an agent ({app}/agents/setup#ask-agent). Your workspace owner allows it there.",
+        "  Nothing was written.",
+    ]
+
+
 def _app_url_for(api, override=None):
     """The web app that goes with a Decidio API origin, for the links the CLI prints (launch plan L1c). DECIDIO_APP_URL
     wins when it is a plain http(s) address in printable ASCII (guard W1 on #743: a cloned repo's .env can set it, and an
@@ -1338,6 +1352,11 @@ def cmd_init(agent_id: str, force: bool = False, expires_days: Optional[int] = N
 
         _prepare_env_for_write()
         _upsert_env({"DECIDIO_AGENT_ID": agent_id, "DECIDIO_AGENT_DID": did or local["did"], "DECIDIO_AGENT_KEY": local["private_key_base64"]})
+    elif status == 403 and _register_owner_only(body):
+
+        for line in _member_init_words(_APP_URL):
+            _err(line)
+        return 1
     else:
         _err(f"✘ register failed ({status}): {body}")
         return 1
@@ -1829,6 +1848,10 @@ def cmd_quickstart(auto_approve_demo: bool = False, keep_agent: bool = False, ex
         status, body = _api("/api/agents/register", "POST", {"agentId": agent_id, "did": local["did"]}, bearer=session)
         if 200 <= status < 300:
             print(f'  (that name was taken — using "{agent_id}" instead)')
+    if status == 403 and _register_owner_only(body):
+        for line in _member_init_words(_APP_URL)[:2]:
+            _err(line)
+        return 1
     if not (200 <= status < 300):
 
 

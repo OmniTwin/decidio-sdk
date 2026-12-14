@@ -7,6 +7,32 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.6 - the hook masks database passwords, `init` guides a member, and a cloud session hears its repository's Decidio is behind (2026-12-14)
+
+- **The hook masks database passwords on the approver's card.** A held command's password argument now reads `[REDACTED]` in the
+  request Decidio receives and on the approval card: mysql's `-pPASS` (also mysqldump, mysqladmin and mariadb), `--password PASS`,
+  `sqlcmd -P PASS`, `redis-cli -a PASS`, the `-p PASS` of sshpass, mongosh, cqlsh and mycli, a URL password with no user name
+  (`postgres://:PASS@host`), and GitLab (`glpat-`), npm (`npm_`) and Stripe restricted (`rk_live_`) keys. A `-p` that isn't a
+  password (`mkdir -p`, `git log -p`, `ssh -p 22`, mysql's `-P 3306`) is shown as typed. The approval still binds the full command.
+  On upgrade: nothing to do.
+- **`init` tells a workspace member where to add an agent.** Only the workspace owner registers an agent from the command line. A
+  member who runs `init` or `quickstart` is now told to ask for the agent on the web, Agents › Add an agent, where the owner allows
+  it, in place of the server's raw refusal. The command still exits 1 and writes nothing.
+- **The README is corrected.** It no longer says the package has no provenance attestation or repository link: npm shows
+  the package's provenance and its public source repository. Against hosted Decidio, resume parked actions with the worker;
+  the signed resume webhook is for operator deployments. Nothing to do on upgrade.
+- **The request code names the hook's release.** In a Claude Code cloud session, the request code a refused command hands
+  `guard_request`, and the pause Claude asks `guard_pause` for, now carry this release's version, outside the request the
+  approver sees and the grant's binding. Decidio's server uses it for one line, once a session, when the repository's Decidio is
+  an earlier release; it changes nothing that is asked, approved, granted or paused. A repository on 0.27.5 or earlier, which
+  sends no version, gets the same line. On upgrade: nothing to do.
+- **The update notice shows in the web app.** With the decidio-approvals plugin, the line that says this repository's Decidio is an
+  earlier release now comes with the person's first prompt in the session (not one that starts with "decidio"), for Claude to
+  pass on, instead of at session start: a plugin that finishes loading after a cloud session started has its session-start
+  message dropped. `DECIDIO_NO_UPDATE_CHECK=1` still stops it.
+- **Where a cloud session lacks the plugin, the refusal says how to add it:** add the Decidio marketplace in claude.ai (Customize ›
+  Plugins › Add › Add marketplace, `OmniTwin/decidio-plugins`), then add `decidio-approvals`.
+
 ## 0.27.5 - a repository's Decidio updates in its session, and a pause takes one prompt (2026-12-14)
 
 - **A repository on an earlier release updates in the session.** With the decidio-approvals plugin for Claude Code, a session that

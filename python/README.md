@@ -74,6 +74,8 @@ Every later command that talks to Decidio reads `.env` from the same directory (
 never does). First run tip: pass
 `mode="blocking"` to `guard.protect(...)` to watch the whole loop live (trigger → route to a
 human → approve with `python -m decidio approvals approve <id>` → your function executes).
+What the command line prints: Restricted and AI visibility govern the AI assistants connected to Decidio that reason across its records (the MCP and A2A connectors). Decidio's own app, command line and SDK, signed in as a person, show what that person can read, and a coding agent on that person's machine can run the command line and read its output, as that person. A workspace member registers an agent on the web (Agents › Add an agent), where the
+workspace owner allows it; `init` says so when the member runs it.
 Nothing executes without either a named policy rule or a person. **In a new workspace with no
 rule switched on, Decidio blocks your agent's requests** (only a coding agent's commands go to a
 person) and says why: `DecidioBlocked` carries Decidio's reason, "No policy is in force in this
@@ -100,7 +102,7 @@ re-asks for it. Keep it on persistent storage (`DECIDIO_PENDING_DIR`), or build 
 `@guard.approve(describe)` even without `action=`: it runs `describe` on the parked arguments and runs the one wrapper whose
 answer is that request's action, amount and scope (none or several: `no_handler`, once per decision). **Self-serve transport — start here:**
 `guard.worker()` — a durable poll worker that re-executes parked actions on approval, exactly
-once. No inbound URL, no shared secrets; this is the transport for the hosted sandbox.
+once. No inbound URL, no shared secrets; this is the transport for hosted Decidio.
 
 **Operator deployments** can use the signed webhook instead — Decidio POSTs a signed wake-up to your
 resume URL; the handler verifies the HMAC fail-closed, asks Decidio for the decision, and runs the
@@ -114,7 +116,7 @@ async def decidio_resume(req: Request):
 ```
 Honest requirement: webhook signing uses a shared secret configured on BOTH sides — your
 `DECIDIO_WEBHOOK_SECRET` must equal the Decidio server's, and self-hosted production also
-allow-lists resume hosts. Against the hosted sandbox, use the worker. Since 0.7.0 there is **no
+allow-lists resume hosts. Against hosted Decidio, use the worker. Since 0.7.0 there is **no
 API-token fallback**: without `webhook_secret` (or `allow_unsigned`, for a trusted network only)
 `handle()` raises `PermissionError` naming the fix. The worker needs no inbound secret. The secret is a
 dedicated one — **never the Decidio server's `API_AUTH_TOKEN`** (its admin bearer, which must not be
@@ -467,7 +469,7 @@ except DecidioHttpError as e:
     backoff_and_retry()
 ```
 
-## What 0.4 does not yet claim
+## What the SDK does not yet claim
 
 The retest that graded 0.3.3 *A- for the core and the shipped stores* and the first-run reviews of
 0.3.3 and 0.3.5 agree on what is left, and none of it is a defect a patch release closes. Stated here so
@@ -489,9 +491,6 @@ the next reader grades a promise, not a moving target:
 - **The conformance suites are not in the package.** The deterministic two-process schedules that
   prove the durable store, and the corpus every door is held to, live in the Decidio source repository.
   A customer cannot rerun them from this tarball; a public conformance kit is on the roadmap.
-- **No provenance attestation, no repository link.** The source repository is private; npm refuses
-  provenance for private repositories, and a link that 404s is worse than none. Registry signatures and
-  lockfile integrity are what you can check today.
 
 ## Compatibility and support
 

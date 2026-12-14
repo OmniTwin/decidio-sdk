@@ -357,7 +357,7 @@ is never the authority — see "Every door confirms the approval" below):
 Honest requirement: webhook signing uses a **shared secret configured on both sides** — your
 `DECIDIO_WEBHOOK_SECRET` must equal the Decidio server's, and self-hosted production deployments
 also allow-list resume hosts (default-deny). That's operator territory: if you run your own
-Decidio (or we run a pilot with you), the webhook is set up then. Against the hosted sandbox,
+Decidio (or we run a pilot with you), the webhook is set up then. Against hosted Decidio,
 use the worker — a webhook secret your server never learned would (correctly) fail closed. Since
 0.7.0 there is **no API-token fallback**: without `webhookSecret` (or `allowUnsigned`, for a trusted
 network only) the handler answers 401 and names the fix. The worker needs no inbound secret. The
@@ -823,6 +823,9 @@ background and retries exactly the same command once it is approved.
 
 `npx @decidio/sdk <cmd>`:
 
+What the command line prints: Restricted and AI visibility govern the AI assistants connected to Decidio that reason across its records (the MCP and A2A connectors). Decidio's own app, command line and SDK, signed in as a person, show what that person can read, and a coding agent on that person's machine can run the command line and read its output, as that person. A workspace member registers an agent on the web (Agents › Add an agent), where the
+workspace owner allows it; `init` says so when the member runs it.
+
 - `quickstart` — the guided two-minute tour (gate → approve → execute → proof)
   - `--auto-approve-demo` approves the tour's own synthetic decision so it can run headless; it
     then revokes the tour token and deletes its local credentials automatically (the inert
@@ -950,9 +953,6 @@ the next reader grades a promise, not a moving target:
 - **The conformance suites are not in the package.** The deterministic two-process schedules that
   prove the durable store, and the corpus every door is held to, live in the Decidio source repository.
   A customer cannot rerun them from this tarball; a public conformance kit is on the roadmap.
-- **No provenance attestation, no repository link.** The source repository is private; npm refuses
-  provenance for private repositories, and a link that 404s is worse than none. Registry signatures and
-  lockfile integrity are what you can check today.
 
 ## Compatibility and support
 

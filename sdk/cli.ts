@@ -664,6 +664,12 @@ async function acquireSession(purpose: string): Promise<string | null> {
   return loginFlow(purpose);
 }
 
+const registerOwnerOnly = (body: any): boolean => typeof body?.error === "string" && /^owner only\b/i.test(body.error);
+export const MEMBER_INIT_WORDS = (app: string): string[] => [
+  "✘ Only the workspace owner can register an agent from the command line, and you are a member of this workspace.",
+  `  Ask for your agent on the web instead: Agents › Add an agent (${app}/agents/setup#ask-agent). Your workspace owner allows it there.`,
+  "  Nothing was written.",
+];
 export function defaultAgentId(dir: string = process.cwd()): string {
   let name = "";
   try { const pkg = JSON.parse(readFileSync(joinPath(dir, "package.json"), "utf8")); if (typeof pkg?.name === "string") name = pkg.name.replace(/^@[^/]+\//, ""); } catch { }
@@ -924,6 +930,9 @@ async function cmdInit(agentId: string, opts: { force?: boolean; expiresDays?: n
     err(`✘ ${r.body?.message ?? "an agent needs a human owner"}`);
     err(`  Sign in as a person so you own it: unset DECIDIO_API_TOKEN (the operator token names no one) and re-run init — it asks you to sign in.`);
     err(`  Or have a workspace owner register it with an ownerUserId (POST /api/agents/register) or set one under Connect > Agents.`);
+    return 1;
+  } else if (r.status === 403 && registerOwnerOnly(r.body)) {
+    for (const line of MEMBER_INIT_WORDS(APP_URL)) err(line);
     return 1;
   } else {
     err(`✘ registration failed (${r.status}): ${JSON.stringify(r.body)}`);
@@ -1449,6 +1458,7 @@ async function cmdQuickstartInner(opts: QuickstartOpts = {}): Promise<number> {
     reg = await api("/api/agents/register", { method: "POST", body: JSON.stringify({ agentId, did }) }, session);
     if (reg.status >= 200 && reg.status < 300) log(`  (that name was taken — using "${agentId}" instead)`);
   }
+  if (reg.status === 403 && registerOwnerOnly(reg.body)) { for (const line of MEMBER_INIT_WORDS(APP_URL).slice(0, 2)) err(line); return 1; }
   if (!(reg.status >= 200 && reg.status < 300)) {
     if (reg.status === 402) planRefused("The tour's agent", reg.body);
     else err(`✘ could not register the tour's agent (${reg.status}): ${JSON.stringify(reg.body)}`);
@@ -4214,15 +4224,33 @@ function hookCategories(command: string, segs: HookSegment[], at: HookAt): strin
   return found;
 }
 
-function hookRedact(command: string): string {
-  return command
+const HOOK_DB_PASSWORD_FLAGS: Array<[string, string[]]> = [
+  ["mysql|mysqldump|mysqladmin|mysqlimport|mysqlshow|mysqlcheck|mysqlpump|mysqlsh|mariadb|mariadb-dump|mariadb-admin|mariadb-import|mariadb-show|mariadb-check", ["-p"]],
+  ["sqlcmd|bcp|osql|isql", ["-P"]],
+  ["redis-cli", ["-a", "--pass"]],
+  ["mycli", ["-p", "--pass"]],
+  ["sshpass|mongosh|mongo|cqlsh", ["-p"]],
+];
+const HOOK_SECRET_VALUE = `("[^"]*"|'[^']*'|[^\\s"';&|]+)`;
+const hookProgramAt = (names: string): string => `((?:^|[\\s/\\\\"'])(?:${names})(?:\\.[Ee][Xx][Ee])?["']?(?=\\s)`;
+const HOOK_DB_PASSWORD_RULES: RegExp[] = HOOK_DB_PASSWORD_FLAGS.map(([names, flags], i) =>
+  new RegExp(`${hookProgramAt(names)}(?:"[^"]*"|'[^']*'|[^;&|\\n"'])*?\\s(?:${flags.join("|")})${i === 0 ? "" : "\\s*"})${HOOK_SECRET_VALUE}`, "g"));
+export function hookRedact(command: string): string {
+  let out = command
     .replace(/(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
-    .replace(/(\b[A-Za-z0-9_]*(?:token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|auth|credentials?)(?:\\?["'])?\s*[=:]\s*\\?)(["']?)[^\s"';&|]+\2/gi, "$1$2[REDACTED]$2")
-    .replace(/(:\/\/[^/\s:@]+:)[^@\s/]+(@)/g, "$1[REDACTED]$2")
+    .replace(/(\b[A-Za-z0-9_]*(?:token|password|passwd|pwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|auth|credentials?)(?:\\?["'])?\s*[=:]\s*\\?)(?:(["'])(?:(?!\2)[^\n])*\2|[^\s"';&|]+)/gi, "$1$2[REDACTED]$2")
+    .replace(/(:\/\/[^/\s:@]*:)[^@\s/]+(@)/g, "$1[REDACTED]$2")
     .replace(/((?:^|\s)(?:-u|--user|--password-stdin|-p)\s+["']?[^\s:"']+:)[^\s"']+/g, "$1[REDACTED]")
     .replace(/((?:-H|--header)\s+["']?(?:authorization|x-api-key|cookie)\s*:\s*)[^"']+/gi, "$1[REDACTED]")
-    .replace(/\b(?:AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk_(?:live|test)_[A-Za-z0-9]{10,})\b/g, "[REDACTED]");
+    .replace(/(^|[^\S\n])(--password\s+)(?!-)("[^"]*"|'[^']*'|[^\s"';&|]+)/g, "$1$2[REDACTED]");
+  for (const rule of HOOK_DB_PASSWORD_RULES) out = out.replace(rule, "$1[REDACTED]");
+  return out
+    .replace(/\b(?:AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,})\b/g, "[REDACTED]");
 }
+const hookSecretNext = (program: string, flag: string): boolean => {
+  const p = program.replace(/\.exe$/i, "");
+  return flag === "--password" || HOOK_DB_PASSWORD_FLAGS.slice(1).some(([names, flags]) => names.split("|").includes(p) && flags.includes(flag));
+};
 const hookGitMemo = new Map<string, { head: string | null; branch: string | null; origin: string | null }>();
 function hookGitRead(cwdAbs: string): { head: string | null; branch: string | null; origin: string | null } {
   const hit = hookGitMemo.get(cwdAbs); if (hit) return hit;
@@ -4275,8 +4303,11 @@ function hookSubject(category: string, segs: HookSegment[], cwdAbs: string, proj
     const stmtSeg = stIdx >= 0 ? segs[stIdx]! : client;
     const stmt = (stmtSeg.raw.match(/\b(DROP\s+\w+[^;'"]*|TRUNCATE[^;'"]*|DELETE\s+FROM[^;'"]*)/i)?.[1] ?? stmtSeg.raw).replace(/\s+/g, " ").trim();
     const stmtAt = client.args.findIndex((a) => /^["']?(DROP|TRUNCATE|DELETE)\b/i.test(a));
-    const target = (stmtAt >= 0 ? client.args.slice(0, stmtAt) : client.args).filter((a) => !a.startsWith("-") && !/^["'@]+$/.test(a)).join(" ");
-    return { fingerprint: `sql:${client.program}:${target}:${stmt.toUpperCase()}`, display: hookCut(hookRedact(`${client.program}${target ? ` ${target}` : ""}: ${stmt}`), 160) };
+    const before = stmtAt >= 0 ? client.args.slice(0, stmtAt) : client.args;
+    const named = (a: string): boolean => !a.startsWith("-") && !/^["'@]+$/.test(a);
+    const target = before.filter(named).join(" ");
+    const shownTarget = before.filter((a, i) => named(a) && !(i > 0 && hookSecretNext(client.program, before[i - 1]!))).join(" ");
+    return { fingerprint: `sql:${client.program}:${target}:${stmt.toUpperCase()}`, display: hookCut(hookRedact(`${client.program}${shownTarget ? ` ${shownTarget}` : ""}: ${stmt}`), 160) };
   }
   if (category === "decidio-guard" && at) {
     const hits = hookGuardHits(segs, at, cmd);
@@ -4289,7 +4320,7 @@ const hookIsOurs = (h: any): boolean => typeof h?.command === "string" && /\bhoo
 export const hookIsCommittedLine = (h: any): boolean => typeof h?.command === "string"
   && /[\\/]\.claude[\\/]+decidio[\\/]+launch\.mjs["']?\s+(?:pretool|posttool|session|prompt|notice)\b/.test([h.command, ...(Array.isArray(h.args) ? h.args.filter((x: unknown) => typeof x === "string") : [])].join(" "));
 export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json, and its launcher, package.json and package-lock.json are written to .claude/decidio/, so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
-export const LAUNCHER_SHA256 = "851cd83d0e280fe1e1c2c8f04087378feae6f9dc68079a9b6f07d2896ac022a5";
+export const LAUNCHER_SHA256 = "d8c2fe2d1e693dc8c981380447a6f40282504473f429a648e8a3e30c18b7ae72";
 export const launcherSha256 = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 function hookLauncherMismatch(at: HookAt): string | null {
   let text: string;
@@ -5232,9 +5263,11 @@ export const guardPauseBytes = (p: { iss: string; s: string; until: number; w: s
   Buffer.from("decidio-guard-pause-v1\n" + canonicalize({ iss: p.iss, k: "pause", s: p.s, until: p.until, w: p.w }), "utf8");
 export const guardPauseKindsBytes = (p: { iss: string; kinds: readonly string[]; s: string; until: number; w: string }): Buffer =>
   Buffer.from("decidio-guard-pause-v2\n" + canonicalize({ iss: p.iss, k: "pause", kinds: [...p.kinds], s: p.s, until: p.until, w: p.w }), "utf8");
-export function guardRequestCode(committed: Record<string, string>, s: string, w: string, now = Date.now(), card: Record<string, string> = {}): string {
-  return Buffer.from(canonicalize({ ...(Object.keys(card).length ? { card } : {}), committed, exp: now + GUARD_REQUEST_TTL_MS, k: "grant", n: randomBytes(16).toString("base64url"), s, v: 1, w }), "utf8").toString("base64url");
+export function guardRequestCode(committed: Record<string, string>, s: string, w: string, now = Date.now(), card: Record<string, string> = {}, sdk: string | null = GUARD_SDK_SAID): string {
+  return Buffer.from(canonicalize({ ...(Object.keys(card).length ? { card } : {}), committed, exp: now + GUARD_REQUEST_TTL_MS, k: "grant", n: randomBytes(16).toString("base64url"), s, ...(sdk ? { sdk } : {}), v: 1, w }), "utf8").toString("base64url");
 }
+const GUARD_PAUSE_SDK = (): string => (GUARD_SDK_SAID ? ` (and sdk "${GUARD_SDK_SAID}")` : "");
+const GUARD_SDK_SAID: string | null = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,32})?$/.test(VERSION) ? VERSION : null;
 type GuardIssuer = { did: string; host: string; alsoAt?: readonly string[] };
 let guardIssuers: readonly GuardIssuer[] = KNOWN_ISSUERS;
 export function guardIssuersForSmoke(list: readonly GuardIssuer[]): void { guardIssuers = list; }
@@ -5491,8 +5524,8 @@ async function cmdHookPrompt(): Promise<number> {
         : `${notedOthers.length ? `${guardKindsSaid([...new Set(notedOthers)])} stay paused too from earlier; ` : ""}everything else still asks`;
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit",
         additionalContext: kinds
-          ? `The person typed "decidio pause ${kinds.join(" ")}". To pause Decidio's guard for ${guardKindsSaid(kinds)} commands in this session, ${GUARD_PAUSE_FIRST} call Decidio's guard_pause tool with session "${s}" and kinds ${JSON.stringify(kinds)}, exactly. ${GUARD_PAUSE_COLLECT} When it gives you the pause token, run \`DECIDIO_PAUSE=<the token> true\` exactly (it stores the pause on this machine), then tell the user ${guardKindsSaid(kinds)} commands are paused for this session (${stillAsks}) and that typing "decidio start" turns it all back on. If Decidio's guard_pause tool isn't available, tell the user the guard stays on.`
-          : `The person typed "decidio pause". To pause Decidio's guard for this session, ${GUARD_PAUSE_FIRST} call Decidio's guard_pause tool with session "${s}". ${GUARD_PAUSE_COLLECT} When it gives you the pause token, run \`DECIDIO_PAUSE=<the token> true\` exactly (it stores the pause on this machine), then tell the user the guard is paused for this session and that typing "decidio start" turns it back on. If Decidio's guard_pause tool isn't available, tell the user the guard stays on.` } }) + "\n");
+          ? `The person typed "decidio pause ${kinds.join(" ")}". To pause Decidio's guard for ${guardKindsSaid(kinds)} commands in this session, ${GUARD_PAUSE_FIRST} call Decidio's guard_pause tool with session "${s}" and kinds ${JSON.stringify(kinds)}, exactly${GUARD_PAUSE_SDK()}. ${GUARD_PAUSE_COLLECT} When it gives you the pause token, run \`DECIDIO_PAUSE=<the token> true\` exactly (it stores the pause on this machine), then tell the user ${guardKindsSaid(kinds)} commands are paused for this session (${stillAsks}) and that typing "decidio start" turns it all back on. If Decidio's guard_pause tool isn't available, tell the user the guard stays on.`
+          : `The person typed "decidio pause". To pause Decidio's guard for this session, ${GUARD_PAUSE_FIRST} call Decidio's guard_pause tool with session "${s}"${GUARD_PAUSE_SDK()}. ${GUARD_PAUSE_COLLECT} When it gives you the pause token, run \`DECIDIO_PAUSE=<the token> true\` exactly (it stores the pause on this machine), then tell the user the guard is paused for this session and that typing "decidio start" turns it back on. If Decidio's guard_pause tool isn't available, tell the user the guard stays on.` } }) + "\n");
       return 0;
     }
     if (!session) return relay(`Decidio: this session has no id to pause the guard for - ${not}.`);
@@ -6970,7 +7003,7 @@ let connectError = "";
 function hostOf(url: string): string {
   try { return new URL(url).host || "Decidio's API host"; } catch { return "Decidio's API host"; }
 }
-const CLOUD_CONNECTOR_NEEDED = "this is a Claude Code cloud session, where Decidio approves a destructive command only through its guard_request tool, which the Decidio approvals plugin (decidio-approvals) adds: if that tool isn't in this session, add the plugin in claude.ai (Plugins); if its \"Ask a person to approve a command Decidio's hook refused\" tool is blocked in this session's permissions, allow it. Nothing destructive runs in this session without it.";
+const CLOUD_CONNECTOR_NEEDED = "this is a Claude Code cloud session, where Decidio approves a destructive command only through its guard_request tool, which the Decidio approvals plugin (decidio-approvals) adds: if that tool isn't in this session, add the Decidio marketplace in claude.ai (Customize › Plugins › Add › Add marketplace, `OmniTwin/decidio-plugins`), then add `decidio-approvals`; if its \"Ask a person to approve a command Decidio's hook refused\" tool is blocked in this session's permissions, allow it. Nothing destructive runs in this session without it.";
 function cloudNetworkWords(): string {
   const host = hostOf(API);
   return `this is a Claude Code cloud session: its environment's network access must allow ${host}. Edit the environment and add ${host} under Network access → Allowed domains, keeping the package-manager defaults (on Team and Enterprise an Owner can set it once on a shared environment): https://code.claude.com/docs/en/cloud-environments#network-access`;
