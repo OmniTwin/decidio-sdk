@@ -6,6 +6,11 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.27.5 - the version moves with @decidio/sdk (2026-12-14)
+
+- **No change to the package's code or behavior.** The version moves with `@decidio/sdk` 0.27.5, a release for the coding-agent
+  hook in Claude Code (a repository's update in its session, and the pause's one prompt).
+
 ## 0.27.4 - the version moves with @decidio/sdk (2026-12-13)
 
 - **No change to the package's code or behavior.** The version moves with `@decidio/sdk` 0.27.4, a release for the coding-agent

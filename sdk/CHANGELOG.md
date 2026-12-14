@@ -7,6 +7,21 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.5 - a repository's Decidio updates in its session, and a pause takes one prompt (2026-12-14)
+
+- **A repository on an earlier release updates in the session.** With the decidio-approvals plugin for Claude Code, a session that
+  opens a repository whose committed Decidio is an earlier release says so once, naming both releases. Typing `decidio update`
+  rewrites `.claude/decidio/` and Decidio's hooks in `.claude/settings.json` to the plugin's release (the workspace key and every
+  other setting kept) and, on a branch that isn't the default, commits only those four files and pushes the branch. It changes
+  nothing for an edited launcher or hook line, a newer or equal release, a pre-release, or other staged changes. `DECIDIO_NO_UPDATE_CHECK=1`
+  stops the notice. On upgrade: nothing to do; the update itself is how a committed repository moves to this release.
+- **`decidio pause` in a cloud session takes one prompt.** The person confirms the pause on their phone, in Slack or Teams, and the
+  pause starts: `guard_pause` waits up to 25 seconds for the confirmation on its first call, and Claude Code no longer asks before
+  calling it. The refusals, the session binding and the 12-hour limit are unchanged.
+- **Claude says it is waiting before it asks.** A refused command's request code now tells Claude to tell the person, in one line
+  that starts with ⏸, that the command waits for a person's approval, and then to call `guard_request`; the pause says the same
+  before `guard_pause`.
+
 ## 0.27.4 - PowerShell blocks are read, routine cleanup takes PowerShell's common parameters, and a refused connection reconnects (2026-12-13)
 
 - **A destructive command inside a PowerShell block now asks.** `Remove-Item -Recurse`, a force push, a publish and the other held
