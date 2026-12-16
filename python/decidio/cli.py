@@ -1581,6 +1581,7 @@ def list_agent_requests(bearer: Optional[str] = None) -> dict:
     first, 100 a page, every page until the server's `total` is read (at most 10: the server scopes its 1,000 newest rows)."""
     items: list = []
     total = 0
+    restricted_waiting = 0
     for page in range(1, AGENT_REQUEST_WINDOW // 100 + 1):
         status, body = _api(f"/api/queue/all?view=agent_requests&sort=created&dir=desc&pageSize=100&page={page}", bearer=bearer)
         if not (200 <= status < 300):
@@ -1588,10 +1589,32 @@ def list_agent_requests(bearer: Optional[str] = None) -> dict:
         got = body.get("items") if isinstance(body, dict) and isinstance(body.get("items"), list) else []
         t = body.get("total") if isinstance(body, dict) else None
         total = t if isinstance(t, int) and not isinstance(t, bool) else len(items) + len(got)
+
+        rw = body.get("restrictedWaiting") if isinstance(body, dict) else None
+        if page == 1 and isinstance(rw, int) and not isinstance(rw, bool) and rw > 0:
+            restricted_waiting = rw
         items.extend(got)
         if not got or len(items) >= total:
             break
-    return {"ok": True, "items": items, "total": total, "window_full": total >= AGENT_REQUEST_WINDOW}
+    return {"ok": True, "items": items, "total": total, "window_full": total >= AGENT_REQUEST_WINDOW, "restricted_waiting": restricted_waiting}
+
+
+RESTRICTED_CLI_CODE = "restricted_command_line"
+
+
+def restricted_refusal_of(status: int, body: Any) -> Optional[str]:
+    """The server's refusal of a Restricted record to this sign-in (403, code restricted_command_line): its one sentence, else None.
+    A read says it as {error, detail}, an approval or a rejection as {code, message}."""
+    if status != 403 or not isinstance(body, dict):
+        return None
+    code = body.get("error", body.get("code"))
+    words = body.get("detail", body.get("message"))
+    return words if code == RESTRICTED_CLI_CODE and isinstance(words, str) else None
+
+
+def restricted_waiting_line(n: int) -> str:
+    """The approvals list's line for the Restricted requests the server kept back (the TS CLI's restrictedWaitingLine)."""
+    return f"{n} Restricted request{'' if n == 1 else 's'} wait{'s' if n == 1 else ''} for you: open {'it' if n == 1 else 'them'} in Decidio on the web or the phone."
 
 
 def cmd_approvals(sub: Optional[str], rid: Optional[str], reason: Optional[str], json_mode: bool = False, mine_only: bool = False) -> int:
@@ -1660,6 +1683,10 @@ def cmd_approvals(sub: Optional[str], rid: Optional[str], reason: Optional[str],
         if status == 404:
             _err(f'✘ no decision "{rid}" in this workspace — check the id (python -m decidio approvals lists pending ones).')
             return 1
+        restricted = restricted_refusal_of(status, body)
+        if restricted:
+            _err(f"✘ {restricted}")
+            return 1
         _err(f"✘ {sub} failed ({status}): {body}")
         return 1
     if not (200 <= status < 300):
@@ -1679,6 +1706,9 @@ def cmd_approvals(sub: Optional[str], rid: Optional[str], reason: Optional[str],
         if json_mode:
             return 1
     pending = [c for c in cards if c.get("isAgentRequest") and c.get("status") != "sealed"]
+
+    if listed["restricted_waiting"] > 0:
+        (_err if json_mode else print)(restricted_waiting_line(listed["restricted_waiting"]))
     my_agent = os.environ.get("DECIDIO_AGENT_ID")
 
     def _is_mine(c: dict) -> bool:
@@ -1693,7 +1723,7 @@ def cmd_approvals(sub: Optional[str], rid: Optional[str], reason: Optional[str],
         print(f'No pending approvals for "{my_agent}" ({len(pending)} pending elsewhere in this workspace - drop --mine to see them).')
         return 0
     if not pending:
-        print("No pending agent approvals.")
+        print("No other pending agent approvals here." if listed["restricted_waiting"] > 0 else "No pending agent approvals.")
         return 0
     scope_note = f" - workspace-wide; '<-' marks this directory's agent ({my_agent}). Use --mine to list only those." if my_agent and not mine_only else ""
     print(f"Pending agent approvals ({len(shown)}{f' for {my_agent}' if mine_only else ''}){scope_note}:")
@@ -2716,7 +2746,7 @@ def cmd_receipt(rid: Optional[str], json_mode: bool = False) -> int:
 
     bearer: Optional[str] = None
     status, body = _api(f"/api/records/{rid}/verify")
-    if status in (401, 403):
+    if status in (401, 403) and not restricted_refusal_of(status, body):
         bearer = _acquire_session()
         if not bearer:
             _err("✘ downloading a receipt needs a workspace sign-in.")
@@ -2733,6 +2763,11 @@ def cmd_receipt(rid: Optional[str], json_mode: bool = False) -> int:
             return 1
         bearer = signed_in
         status, body = _api(f"/api/records/{rid}/verify", bearer=bearer)
+
+    restricted = restricted_refusal_of(status, body)
+    if restricted:
+        _err(f"✘ {restricted}")
+        return 1
     if status == 404:
         _err(f'✘ no sealed record for "{rid}" in this workspace.')
         _err("  Receipts exist once a decision is SEALED (approved or rejected). Still pending? python -m decidio approvals")

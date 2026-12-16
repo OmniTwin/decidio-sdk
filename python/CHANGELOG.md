@@ -6,6 +6,20 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.27.7 - a Restricted decision opens only in Decidio's app, and `approvals` counts the ones waiting (2026-12-15)
+
+- **A Restricted decision is not served to the command line's own sign-in.** `receipt`, `approvals approve` and `approvals reject`
+  on a Restricted decision now stop with one line: it opens only in Decidio on the web or the phone, where you download its receipt
+  (Download receipt on the web, Export receipt on the phone) and verify it offline with `npx @decidio/verify`. Decidio's server
+  refuses it from a session `python -m decidio login` signed in, so a coding agent in your terminal can't read it either.
+- **`approvals` says how many Restricted requests wait for you.** They are not listed, but never silently missing: the list says
+  "N Restricted requests wait for you: open them in Decidio on the web or the phone" (on stderr with `--json`, whose output is
+  unchanged).
+- **The phone `npx @decidio/sdk phone` sets up, and a browser opened for an approval, still open Restricted decisions.** They are your own phone and
+  browser.
+- On upgrade: nothing to do. An earlier release prints the server's refusal as raw JSON, and its `approvals` list leaves the
+  Restricted requests out without counting them: upgrade to see the count.
+
 ## 0.27.6 - `init` guides a workspace member, and the README is corrected (2026-12-14)
 
 - **`init` tells a workspace member where to add an agent.** Only the workspace owner registers an agent from the command line. A

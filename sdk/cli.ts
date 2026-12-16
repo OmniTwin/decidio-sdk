@@ -1096,19 +1096,29 @@ async function cmdDoctor(): Promise<number> {
 }
 
 export const AGENT_REQUEST_WINDOW = 1000;
-export async function listAgentRequests(bearer?: string): Promise<{ ok: true; items: any[]; total: number; windowFull: boolean } | { ok: false; status: number; body: any }> {
+export async function listAgentRequests(bearer?: string): Promise<{ ok: true; items: any[]; total: number; windowFull: boolean; restrictedWaiting: number } | { ok: false; status: number; body: any }> {
   const items: any[] = [];
   let total = 0;
+  let restrictedWaiting = 0;
   for (let page = 1; page <= AGENT_REQUEST_WINDOW / 100; page++) {
     const r = await api(`/api/queue/all?view=agent_requests&sort=created&dir=desc&pageSize=100&page=${page}`, {}, bearer);
     if (!(r.status >= 200 && r.status < 300)) return { ok: false, status: r.status, body: r.body };
     const got: any[] = Array.isArray(r.body?.items) ? r.body.items : [];
     total = Number.isInteger(r.body?.total) ? r.body.total : items.length + got.length;
+    if (page === 1 && Number.isInteger(r.body?.restrictedWaiting) && r.body.restrictedWaiting > 0) restrictedWaiting = r.body.restrictedWaiting;
     items.push(...got);
     if (!got.length || items.length >= total) break;
   }
-  return { ok: true, items, total, windowFull: total >= AGENT_REQUEST_WINDOW };
+  return { ok: true, items, total, windowFull: total >= AGENT_REQUEST_WINDOW, restrictedWaiting };
 }
+
+export const RESTRICTED_CLI_CODE = "restricted_command_line";
+export const restrictedRefusalOf = (r: { status: number; body: any }): string | null => {
+  const code = r.body?.error ?? r.body?.code, words = r.body?.detail ?? r.body?.message;
+  return r.status === 403 && code === RESTRICTED_CLI_CODE && typeof words === "string" ? words : null;
+};
+export const restrictedWaitingLine = (n: number): string =>
+  `${n} Restricted request${n === 1 ? "" : "s"} wait${n === 1 ? "s" : ""} for you: open ${n === 1 ? "it" : "them"} in Decidio on the web or the phone.`;
 
 async function cmdApprovals(sub: string | undefined, id: string | undefined, reason: string | undefined, flags: { json?: boolean; mine?: boolean } = {}): Promise<number> {
   const jsonMode = !!flags.json;
@@ -1159,6 +1169,8 @@ async function cmdApprovals(sub: string | undefined, id: string | undefined, rea
       return 0;
     }
     if (r.status === 404) { err(`✘ no decision "${id}" in this workspace — check the id (npx @decidio/sdk approvals lists pending ones).`); return 1; }
+    const restricted = restrictedRefusalOf(r);
+    if (restricted) { err(`✘ ${restricted}`); return 1; }
     err(`✘ ${sub} failed (${r.status}): ${JSON.stringify(r.body).slice(0, 300)}`); return 1;
   }
   if (!(probe.status >= 200 && probe.status < 300) && !bearer) { err(`✘ could not list approvals (${probe.status}): ${JSON.stringify(probe.body).slice(0, 300)}`); return 1; }
@@ -1170,6 +1182,7 @@ async function cmdApprovals(sub: string | undefined, id: string | undefined, rea
     if (jsonMode) return 1;
   }
   const pending = cards.filter((c) => c.isAgentRequest && c.status !== "sealed");
+  if (listed.restrictedWaiting > 0) (jsonMode ? err : log)(restrictedWaitingLine(listed.restrictedWaiting));
   const myAgent = process.env.DECIDIO_AGENT_ID;
   const isMine = (c: any) => !!myAgent && typeof c.title === "string" && c.title.startsWith(`${myAgent}:`);
   const shown = mineOnly ? pending.filter(isMine) : pending;
@@ -1177,7 +1190,7 @@ async function cmdApprovals(sub: string | undefined, id: string | undefined, rea
     log(JSON.stringify(shown.map((c) => ({ decisionId: c.id, action: c.agentRequest?.action ?? null, amount: c.agentRequest?.amount ?? null, title: c.title ?? null })), null, 2));
     return 0;
   }
-  if (!pending.length) { log("No pending agent approvals. Trigger one from your protected function, then re-run this."); return 0; }
+  if (!pending.length) { log(listed.restrictedWaiting > 0 ? "No other pending agent approvals here." : "No pending agent approvals. Trigger one from your protected function, then re-run this."); return 0; }
   if (mineOnly && !shown.length) { log(`No pending approvals for "${myAgent}" (${pending.length} pending elsewhere in this workspace — drop --mine to see them).`); return 0; }
   log(`Pending agent approvals (${shown.length}${mineOnly ? ` for "${myAgent}"` : ""})${!mineOnly && myAgent ? ` — workspace-wide; "←" marks this directory's agent (${myAgent}). Use --mine to list only those.` : ""}:`);
   for (const c of shown) {
@@ -1213,7 +1226,7 @@ async function cmdReceipt(id?: string, jsonMode = false): Promise<number> {
   }
   let bearer: string | undefined;
   let r = await api(`/api/records/${encodeURIComponent(id)}/verify`);
-  if (r.status === 401 || r.status === 403) {
+  if ((r.status === 401 || r.status === 403) && !restrictedRefusalOf(r)) {
     const session = await acquireSession("Downloading a receipt");
     if (!session) return 1;
     bearer = session;
@@ -1229,6 +1242,8 @@ async function cmdReceipt(id?: string, jsonMode = false): Promise<number> {
     bearer = signedIn;
     r = await api(`/api/records/${encodeURIComponent(id)}/verify`, {}, bearer);
   }
+  const restricted = restrictedRefusalOf(r);
+  if (restricted) { err(`✘ ${restricted}`); return 1; }
   if (r.status === 404) {
     err(`✘ no sealed record for "${id}" in this workspace.`);
     err(`  Receipts exist once a decision is SEALED (approved or rejected). Still pending? npx @decidio/sdk approvals`);
@@ -4320,7 +4335,7 @@ const hookIsOurs = (h: any): boolean => typeof h?.command === "string" && /\bhoo
 export const hookIsCommittedLine = (h: any): boolean => typeof h?.command === "string"
   && /[\\/]\.claude[\\/]+decidio[\\/]+launch\.mjs["']?\s+(?:pretool|posttool|session|prompt|notice)\b/.test([h.command, ...(Array.isArray(h.args) ? h.args.filter((x: unknown) => typeof x === "string") : [])].join(" "));
 export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json, and its launcher, package.json and package-lock.json are written to .claude/decidio/, so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
-export const LAUNCHER_SHA256 = "d8c2fe2d1e693dc8c981380447a6f40282504473f429a648e8a3e30c18b7ae72";
+export const LAUNCHER_SHA256 = "856acbe7829e724e0b3bdc9242096c43cbcf7029a84ff85ac6803aeb88285e67";
 export const launcherSha256 = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 function hookLauncherMismatch(at: HookAt): string | null {
   let text: string;

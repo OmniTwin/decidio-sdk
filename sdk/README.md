@@ -823,7 +823,7 @@ background and retries exactly the same command once it is approved.
 
 `npx @decidio/sdk <cmd>`:
 
-What the command line prints: Restricted and AI visibility govern the AI assistants connected to Decidio that reason across its records (the MCP and A2A connectors). Decidio's own app, command line and SDK, signed in as a person, show what that person can read, and a coding agent on that person's machine can run the command line and read its output, as that person. A workspace member registers an agent on the web (Agents › Add an agent), where the
+What the command line prints: Restricted and AI visibility govern the AI assistants connected to Decidio that reason across its records (the MCP and A2A connectors). A Restricted decision is never served to an AI assistant through Decidio, through its connectors or its command line: it opens only in Decidio's app, on the web and the phone, for its owner, approvers and contributors, and a copy a participant downloads is theirs to handle. Otherwise Decidio's app, command line and SDK, signed in as a person, show what that person can read, and a coding agent on that person's machine can run the command line and read its output, as that person. A workspace member registers an agent on the web (Agents › Add an agent), where the
 workspace owner allows it; `init` says so when the member runs it.
 
 - `quickstart` — the guided two-minute tour (gate → approve → execute → proof)
