@@ -607,7 +607,7 @@ async function loginFlow(purpose: string, emailArg?: string): Promise<string | n
   log(purpose === "Signing in" ? `Sign in once — kept on this computer for 30 days, or until this terminal closes, logout, or cleanup.` : `${purpose} needs your Decidio workspace sign-in — once: kept on this computer for 30 days, or until this terminal closes, logout, or cleanup.`);
   const email = emailArg ?? await ask("  email: ");
   if (!email) { log("  ✘ no email given - re-run when you have it."); return null; }
-  const password = await ask("  password (Enter = emailed sign-in code): ", true);
+  const password = await ask("  password (Enter = email me a sign-in code): ", true);
   if (password) {
     const r = await api("/demo/login", { method: "POST", body: JSON.stringify({ email, password, client: CLI_SIGN_IN }) }, "");
     if (r.status >= 200 && r.status < 300 && r.body?.token) {
@@ -4247,7 +4247,7 @@ const HOOK_DB_PASSWORD_FLAGS: Array<[string, string[]]> = [
   ["sshpass|mongosh|mongo|cqlsh", ["-p"]],
 ];
 const HOOK_SECRET_VALUE = `("[^"]*"|'[^']*'|[^\\s"';&|]+)`;
-const hookProgramAt = (names: string): string => `((?:^|[\\s/\\\\"'])(?:${names})(?:\\.[Ee][Xx][Ee])?["']?(?=\\s)`;
+const hookProgramAt = (names: string): string => `((?:^|[^A-Za-z0-9_.-])(?:${names})(?:\\.[Ee][Xx][Ee])?["']?(?=\\s)`;
 const HOOK_DB_PASSWORD_RULES: RegExp[] = HOOK_DB_PASSWORD_FLAGS.map(([names, flags], i) =>
   new RegExp(`${hookProgramAt(names)}(?:"[^"]*"|'[^']*'|[^;&|\\n"'])*?\\s(?:${flags.join("|")})${i === 0 ? "" : "\\s*"})${HOOK_SECRET_VALUE}`, "g"));
 export function hookRedact(command: string): string {
@@ -4335,7 +4335,7 @@ const hookIsOurs = (h: any): boolean => typeof h?.command === "string" && /\bhoo
 export const hookIsCommittedLine = (h: any): boolean => typeof h?.command === "string"
   && /[\\/]\.claude[\\/]+decidio[\\/]+launch\.mjs["']?\s+(?:pretool|posttool|session|prompt|notice)\b/.test([h.command, ...(Array.isArray(h.args) ? h.args.filter((x: unknown) => typeof x === "string") : [])].join(" "));
 export const GUARD_TURN_ON_ASK = "This turns on Decidio approvals for this repository: Decidio's hooks are added to .claude/settings.json, and its launcher, package.json and package-lock.json are written to .claude/decidio/, so destructive commands here wait for a person's approval, for everyone who opens this repository once it's committed.";
-export const LAUNCHER_SHA256 = "856acbe7829e724e0b3bdc9242096c43cbcf7029a84ff85ac6803aeb88285e67";
+export const LAUNCHER_SHA256 = "7e1e408a6dd47d8c4fa6c7af9624f914fba0be7ac801148f4d30ada7d59ecd27";
 export const launcherSha256 = (text: string): string => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex");
 function hookLauncherMismatch(at: HookAt): string | null {
   let text: string;
@@ -7208,7 +7208,7 @@ async function cmdConnect(opts: { wait: boolean; host?: string; noBrowser: boole
   const tty = !!(process.stdin.isTTY && process.stdout.isTTY);
   if (CREDS_FROM === "shell" || CREDS_FROM === ".env") {
     log(`• this project already has Decidio credentials ${CREDS_FROM === "shell" ? "from your shell" : `in ${ENV_PATH}`} for "${process.env.DECIDIO_AGENT_ID ?? defaultAgentId()}" - the hook uses those, so connect leaves them alone.`);
-    log(dim(`  To use a connection instead, remove DECIDIO_API_TOKEN / DECIDIO_AGENT_ID from ${CREDS_FROM === "shell" ? "your shell" : ENV_PATH} and run npx @decidio/sdk connect again.`));
+    log(dim(`  To use a connection instead, remove DECIDIO_API_TOKEN / DECIDIO_AGENT_ID from ${CREDS_FROM === "shell" ? "your shell" : ENV_PATH} and run npx @decidio/sdk connect again.${opts.force ? ` --force replaces a connection, not ${CREDS_FROM === "shell" ? "your shell's" : `${ENV_PATH}'s`} credentials.` : ""}`));
     return finishConnect(root, null, opts, false);
   }
   const existing = activeConnection(root, API);
@@ -7354,7 +7354,9 @@ async function finishConnect(root: string, c: StoredConnection | null, opts: { t
   }
   if (!verified) {
     err(probe.status === 401 || probe.status === 403
-      ? `✘ Decidio refused this connection's token (${probe.status}) - it was revoked or has expired. Reconnect: npx @decidio/sdk connect --force`
+      ? CREDS_FROM === ".env" || CREDS_FROM === "shell"
+        ? `✘ Decidio refused the token ${CREDS_FROM === "shell" ? "set in your shell" : `in ${resolvePath(ENV_PATH)}`} (${probe.status}) - it was revoked or has expired. Remove DECIDIO_API_TOKEN and DECIDIO_AGENT_ID from ${CREDS_FROM === "shell" ? "your shell" : "that file"}, then run npx @decidio/sdk connect again.`
+        : `✘ Decidio refused this connection's token (${probe.status}) - it was revoked or has expired. Reconnect: npx @decidio/sdk connect --force`
       : `⚠ couldn't check the token just now (${probe.status || "no answer"}) - the hooks are on; a gated command will say if anything is wrong.`);
     if (probe.status === 401 || probe.status === 403) return 1;
   }

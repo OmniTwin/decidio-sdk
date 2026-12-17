@@ -7,6 +7,23 @@ allowlist. Each entry names what changed, what a reader must do on upgrade, and 
 
 ## Unreleased
 
+## 0.27.8 - receipts by D-0030, a clear way out of a revoked .env, and more masking in held commands (2026-12-16)
+
+- **`receipt D-0030` finds the sealed record.** A record number now works as you type it (`D-0030`, `D.0030`, `d0030`, `D0030`),
+  not only with the middle dot (`D·0030`). Who may read the record is unchanged: a Restricted decision is still refused to the
+  command line's own sign-in.
+- **`connect` with a revoked token in your project's `.env` says what to do.** When the token Decidio refuses came from the
+  project's `.env` (or your shell), `connect` names that file and says to remove `DECIDIO_API_TOKEN` and `DECIDIO_AGENT_ID` from
+  it, then run `connect` again. It no longer suggests `--force`, which replaces a connection and can't change the `.env`. The file
+  is never edited for you.
+- **A database password is masked after a backtick or a bracket.** The approver's card masks `mysql -pSecret`, `sqlcmd -P …`,
+  `redis-cli -a …` and the other database clients' passwords when the program follows a backtick, `(`, `[` or `$(` - as in a prompt
+  that quotes the command in backticks - as it already did after a space or a quote.
+- **The sign-in prompt reads `password (Enter = email me a sign-in code):`.**
+- On upgrade: nothing to do. With an earlier release, a D-number lookup works once the server is updated; the `.env` advice and
+  the masking need this release. Plugin users: in Claude Code, run `/plugin marketplace update decidio`, update the plugin, then
+  restart Claude Code.
+
 ## 0.27.7 - a Restricted decision opens only in Decidio's app, and `approvals` counts the ones waiting (2026-12-15)
 
 - **A Restricted decision is not served to the command line's own sign-in.** `receipt`, `approvals approve` and `approvals reject`

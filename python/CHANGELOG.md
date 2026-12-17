@@ -6,6 +6,16 @@ upgrade, and what proved it.
 
 ## Unreleased
 
+## 0.27.8 - receipts by D-0030, and the sign-in prompt's words (2026-12-16)
+
+- **`receipt D-0030` finds the sealed record.** A record number now works as you type it (`D-0030`, `D.0030`, `d0030`, `D0030`),
+  not only with the middle dot (`D·0030`). Who may read the record is unchanged: a Restricted decision is still refused to the
+  command line's own sign-in.
+- **The sign-in prompt reads `password (Enter = email me a sign-in code):`.**
+- The npm package's `connect` and hook changes in this release (a revoked `.env` token, masking after a backtick or a bracket) are
+  in commands only the npm package has.
+- On upgrade: nothing to do.
+
 ## 0.27.7 - a Restricted decision opens only in Decidio's app, and `approvals` counts the ones waiting (2026-12-15)
 
 - **A Restricted decision is not served to the command line's own sign-in.** `receipt`, `approvals approve` and `approvals reject`

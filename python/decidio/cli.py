@@ -1009,7 +1009,7 @@ def _login_flow(purpose: str, email_arg=None):
         return None
     import getpass
     try:
-        password = getpass.getpass("  password (Enter = emailed sign-in link): ")
+        password = getpass.getpass("  password (Enter = email me a sign-in code): ")
     except EOFError:
         password = ""
     if password:
